@@ -116,12 +116,11 @@ export function composeReceivedReading(story: Story) {
   const claims = Array.isArray(story.claims) && !["CONFLICTING", "SINGLE_SOURCE"].includes(story.verificationStatus)
     ? story.claims.flatMap(claim => {
       const text = typeof claim?.statement === "string" ? claim.statement.trim() : "";
-      // Don't lift a detached claim into the lead. It must also be present
-      // in this article's existing body, and have at least two linked outlets.
-      return text && text.length <= 105 && !caveatPattern.test(text) && listedOutlets(claim) >= 2
-        && coreCopy.some(sentence => alreadySaid(text, sentence) || alreadySaid(sentence, text))
-        ? [text]
-        : [];
+      // Near-duplicate detection is useful for layout, not corroboration:
+      // removing even "일부" can change the population a report describes.
+      if (!text || text.length > 105 || caveatPattern.test(text) || listedOutlets(claim) < 2) return [];
+      const match = coreCopy.find(sentence => sentence.replace(/\s+/gu, " ") === text.replace(/\s+/gu, " "));
+      return match ? [match] : [];
     })
     : [];
   // A split headline can cover two facts with different numbers. Compare

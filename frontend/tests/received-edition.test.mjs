@@ -89,6 +89,17 @@ test("unrelated or same-outlet claims do not get promoted ahead of existing simp
   assert.match([...reading.explanation, ...reading.rest].join(" "), /2027년 3월부터 적용된다/);
 });
 
+test("an evidence paraphrase cannot silently broaden a qualified report in the reading highlights", () => {
+  const report = "일부 지역 보건소가 주말 야간 진료를 시작했다.";
+  const broader = "지역 보건소가 주말 야간 진료를 시작했다.";
+  const reading = composeReceivedReading({
+    title: "주말 진료 안내", oneLineSummary: "", summary: report,
+    verificationStatus: "VERIFIED", claims: [{ statement: broader, sources: crossLinks }],
+  });
+  assert.deepEqual(reading.keyPoints, [report]);
+  assert.ok(!reading.keyPoints.includes(broader));
+});
+
 test("a long, complete sentence is readable in the expanded body rather than cut off", () => {
   const long = "내용을 덜어내지 않는지 확인하는 검증 문장".repeat(12) + "입니다.";
   const reading = composeReceivedReading({ title: "검증 기사", oneLineSummary: "", summary: long, whyItMatters: "" });

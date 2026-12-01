@@ -22,7 +22,7 @@
   overflow-wrap: anywhere;
 }
 
-.surface :is(a, button, summary):focus-visible {
+.surface :is(a, button, summary, select):focus-visible {
   outline: 2px solid var(--action);
   outline-offset: 3px;
 }
@@ -101,6 +101,35 @@
 .readProgress > a { flex: none; font-size: 14px; }
 
 .contents { scroll-margin-block-start: 12px; }
+.sectionBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 12px;
+  padding-block: 5px;
+  border-top: 2px solid var(--brand-dark);
+}
+.sectionBar h2 { margin: 0; color: var(--ink); font-size: 16px; line-height: 1.4; letter-spacing: -.025em; font-weight: 750; }
+.sectionControls { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; max-width: 100%; min-width: 0; }
+.sectionPicker { position: relative; display: inline-flex; align-items: center; max-width: 100%; min-width: 0; color: var(--action); }
+.sectionPicker select {
+  appearance: none;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 5px 29px 5px 9px;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+}
+.sectionPicker svg { position: absolute; right: 8px; pointer-events: none; }
+.allSections { min-height: 44px; padding: 4px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.visuallyHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .intro ~ .notice { margin-bottom: 16px; }
 .storyList, .articleFooter ul, .evidence ul { margin: 0; padding: 0; list-style: none; }
 .storyList { display: grid; border-top: 1px solid var(--rule); }
@@ -331,7 +360,7 @@
 }
 
 @media (min-width: 960px) {
-  .storyList > .leadItem .row[data-has-photo="true"] {
+  .storyList > .leadItem .row:has(> .rowPhoto) {
     grid-template-columns: minmax(0, 1.25fr) minmax(0, .75fr);
     align-items: center;
     gap: 32px;

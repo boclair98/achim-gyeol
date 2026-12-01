@@ -51,7 +51,7 @@ class BriefingService(
         .map { edition -> ArchiveEditionResponse(
             id = requireNotNull(edition.id), briefingDate = edition.briefingDate,
             dateLabel = edition.briefingDate.format(DateTimeFormatter.ofPattern("M월 d일 EEEE", Locale.KOREAN)),
-            lead = edition.lead, readMinutes = edition.readMinutes,
+            lead = edition.readerLead(), readMinutes = edition.readMinutes,
             verifiedCount = edition.stories.count { it.verificationStatus == VerificationStatus.VERIFIED },
             storyCount = edition.stories.size, categories = edition.stories.map { categoryLabel(it.category) }.distinct(),
             headlines = edition.stories.take(5).map(NewsStory::title),
@@ -136,7 +136,7 @@ class BriefingService(
             editorialState = editorialState ?: EditorialState.AUTO_APPROVED,
             humanReviewed = (editorialState ?: EditorialState.AUTO_APPROVED) in setOf(EditorialState.APPROVED, EditorialState.PUBLISHED),
             dateLabel = briefingDate.format(DateTimeFormatter.ofPattern("M월 d일 EEEE", Locale.KOREAN)),
-            lead = lead,
+            lead = readerLead(),
             readMinutes = readMinutes,
             verifiedCount = stories.count { it.verificationStatus == VerificationStatus.VERIFIED },
             lastVerifiedAt = lastVerifiedAt.atZoneSameInstant(zone).format(DateTimeFormatter.ofPattern("a h:mm", Locale.KOREAN)),

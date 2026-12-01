@@ -90,6 +90,13 @@ function ReceivedEdition({ briefing, fragment, report }: { briefing: Briefing; f
   const lastArticle = useRef<number | null>(null);
   const readKey = `achim-gyeol-read-${id}`;
   const [read, setRead] = useState(() => loadReadIds(readKey, stories));
+  const [requestedCategory, setCategory] = useState("");
+  const categoryCounts = new Map<string, number>();
+  for (const item of stories) {
+    const name = item.category.trim() || "기타";
+    categoryCounts.set(name, (categoryCounts.get(name) ?? 0) + 1);
+  }
+  const category = categoryCounts.size > 1 && categoryCounts.has(requestedCategory) ? requestedCategory : "";
   const readRef = useRef(read);
   const [font, setFont] = useState<FontSize>(() => {
     const saved = readReceivedStorage(fontKey);
@@ -179,9 +186,27 @@ function ReceivedEdition({ briefing, fragment, report }: { briefing: Briefing; f
         : <Check size={24} aria-label="모든 기사 열람" />}
     </aside>}
     {fragment.startsWith("#news-") && <p className={styles.notice} role="status">이 뉴스레터에서 해당 기사를 찾지 못했어요. 아래 목록을 확인해 주세요.</p>}
-    <section className={styles.contents} id={contentsId} tabIndex={-1} aria-label="전체 뉴스">
-      <ol className={styles.storyList}>
-        {stories.map((item, index) => <ReceivedStoryRow key={item.id} story={item} index={index}
+    <section className={styles.contents} id={contentsId} tabIndex={-1} aria-label={category ? `${category} 뉴스` : "전체 뉴스"}>
+      {categoryCounts.size > 1 && <div className={styles.sectionBar}>
+        <h2>이번 호 목차</h2>
+        <div className={styles.sectionControls}>
+          <label className={styles.sectionPicker}>
+            <span className={styles.visuallyHidden}>뉴스 분야</span>
+            <select id="received-category" value={category} aria-controls="received-story-list"
+              onChange={event => setCategory(event.target.value)}>
+              <option value="">전체 {stories.length}건</option>
+              {Array.from(categoryCounts, ([name, count]) => <option key={name} value={name}>{name} {count}건</option>)}
+            </select>
+            <ChevronDown size={15} aria-hidden="true" />
+          </label>
+          {category && <button type="button" className={styles.allSections} onClick={() => {
+            setCategory("");
+            document.getElementById("received-category")?.focus();
+          }}>전체 보기</button>}
+        </div>
+      </div>}
+      <ol id="received-story-list" className={styles.storyList}>
+        {stories.map((item, index) => (!category || (item.category.trim() || "기타") === category) && <ReceivedStoryRow key={item.id} story={item} index={index}
           opened={read.has(item.id)} onOpen={rememberOpener} />)}
       </ol>
     </section>

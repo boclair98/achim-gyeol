@@ -402,7 +402,7 @@ class NewsBriefingGenerator(
         edition.lead = if (stories.isEmpty()) {
             "${coverageDate.monthValue}월 ${coverageDate.dayOfMonth}일 뉴스 수집은 완료했지만 자동 검증을 통과한 카드가 아직 없습니다. 원문 수집과 검증을 계속 진행하고 있습니다."
         } else {
-            "${coverageDate.monthValue}월 ${coverageDate.dayOfMonth}일 보도 중 ${stories.map(NewsStory::category).distinct().size}개 분야 핵심 ${stories.size}건을 서로 다른 출처로 교차 확인했습니다."
+            editionCoverageLead(coverageDate, stories)
         }
         edition.readMinutes = max(3, ceil(stories.size * 1.25).toInt())
         edition.lastVerifiedAt = OffsetDateTime.now(zone)

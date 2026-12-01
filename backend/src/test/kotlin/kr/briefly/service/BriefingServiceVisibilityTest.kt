@@ -101,6 +101,30 @@ class BriefingServiceVisibilityTest {
         assertThat(result.productionReady).isTrue()
     }
 
+    @Test
+    fun `자동 발행본의 안내는 기사별 상태와 일치하고 아카이브 원문을 덮어쓰지 않는다`() {
+        val date = LocalDate.of(2026, 12, 1)
+        val value = edition(date, EditorialState.AUTO_APPROVED, 31)
+        val historical = "11월 30일 보도 중 3개 분야 핵심 3건을 서로 다른 출처로 교차 확인했습니다."
+        value.lead = historical
+        value.addStory(story(Category.TECH, 311).apply { verificationStatus = VerificationStatus.DEVELOPING })
+        value.addStory(story(Category.ECONOMY, 312).apply { verificationStatus = VerificationStatus.CONFLICTING })
+        `when`(editionRepository.findByBriefingDate(date)).thenReturn(value)
+        `when`(editionRepository.findTop30ByOrderByBriefingDateDesc()).thenReturn(listOf(value))
+        val dated = service.byDate(date)
+        assertThat(dated.lead).contains("11월 30일", "3개 분야", "3건", "출처 간 내용이 다른 기사 1건", "추가 확인 중인 기사 1건")
+            .doesNotContain("교차 확인했습니다", "출처가 한 곳")
+        assertThat(service.archive().single().lead).isEqualTo(dated.lead)
+        assertThat(value.lead).isEqualTo(historical)
+        value.lead = editionCoverageLead(date.minusDays(1), value.stories)
+        value.stories.last().verificationStatus = VerificationStatus.SINGLE_SOURCE
+        assertThat(service.latest().lead).contains("출처가 한 곳인 기사 1건").doesNotContain("출처 간 내용이 다른")
+        value.stories.forEach { it.verificationStatus = VerificationStatus.VERIFIED }
+        assertThat(service.latest().lead).isEqualTo(value.lead)
+        value.lead = "편집자 안내: 여러 지역의 발표를 비교했습니다."
+        assertThat(service.archive().single().lead).isEqualTo(value.lead)
+    }
+
     private fun edition(date: LocalDate, state: EditorialState, id: Long): BriefingEdition {
         val edition = BriefingEdition(
             briefingDate = date,
