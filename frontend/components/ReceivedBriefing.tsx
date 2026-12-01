@@ -280,7 +280,6 @@ function ReceivedStory({ story, dateLabel, date, position, total, publicHref, ca
       {keyPoints.length === 1 ? <p>{keyPoints[0]}</p> : <ul>{keyPoints.map(point => <li key={point}>{point}</li>)}</ul>}
     </section>}
     {!!explanation.length && <StorySection label="쉽게 풀어 보면" paragraphs={explanation} />}
-    <ReceivedPhoto story={story} />
     {!!displayedCautions.length && <aside className={styles.caveat} aria-labelledby="received-caveat">
       <h2 id="received-caveat">확인할 점</h2>
       {displayedCautions.map(note => <p key={note}>{note}</p>)}
@@ -312,6 +311,7 @@ function ReceivedStory({ story, dateLabel, date, position, total, publicHref, ca
         <StorySection label="앞으로 확인할 점" paragraphs={watch} />
       </div>
     </details>}
+    <ReceivedPhoto story={story} />
     {!!rest.length && <StorySection label={explanation.length ? "이야기 이어 읽기" : "기사 내용을 살펴볼게요"} paragraphs={rest} />}
     {!!story.claims?.length && <details className={styles.evidence}>
       <summary>근거 확인</summary>
