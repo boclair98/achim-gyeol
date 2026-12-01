@@ -80,6 +80,28 @@ class EditorialEvidenceTest {
     }
 
     @Test
+    fun `서로 다른 주장에 나온 같은 숫자를 합쳐 교차 확인하지 않는다`() {
+        val applicants = "서울 지원자 100명"
+        val seats = "부산 선발 인원 100명"
+        val reports = listOf(
+            article("https://a.example/a", applicants), article("https://b.example/b", seats),
+            article("https://c.example/c", "두 지역에서 모집을 시작했다"),
+        )
+        val facts = resolveCitedFacts(listOf(AiFact(applicants, listOf("S1", "S3")), AiFact(seats, listOf("S2", "S3"))), 3)
+        assertThat(headlineHasUnconfirmedFigure(applicants, "", facts, reports)).isTrue()
+        val confirmedSeats = reports.toMutableList().also { it[2] = article("https://c.example/c", seats) }
+        // The two independent reports on seats still don't corroborate applicants.
+        val ambiguousFacts = listOf(CitedFact(applicants, listOf(0)), CitedFact(seats, listOf(1, 2)))
+        assertThat(headlineHasUnconfirmedFigure(applicants, "", ambiguousFacts, confirmedSeats)).isTrue()
+    }
+
+    @Test
+    fun `임의 정수나 잘못된 표식은 기사 출처 ID로 쓰지 않는다`() {
+        val fact = AiFact("인원은 100명이다.", listOf("1", "S+1", "S01", "S0", "S3", "S2", "S2"))
+        assertThat(resolveCitedFacts(listOf(fact), 2).single().sourceIndexes).containsExactly(1)
+    }
+
+    @Test
     fun `퍼센트포인트와 퍼센트는 다르고 같은 매체 두 링크는 두 근거가 아니다`() {
         val first = article("https://a.example/a", "기준금리 0.25%p 인하")
         val facts = listOf(CitedFact("기준금리가 0.25%포인트 낮아졌다.", listOf(0, 1)))

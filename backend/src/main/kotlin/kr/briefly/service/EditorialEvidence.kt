@@ -32,9 +32,11 @@ internal fun articleIdentity(rawUrl: String): String {
 
 internal data class CitedFact(val statement: String, val sourceIndexes: List<Int>)
 
+private val sourceRef = Regex("""S[1-9]\d*""")
+
 internal fun resolveCitedFacts(facts: List<AiFact>, articleCount: Int): List<CitedFact> = facts.map { fact ->
     val indexes = fact.sourceIds.mapNotNull { id ->
-        id.removePrefix("S").toIntOrNull()?.takeIf { it in 1..articleCount }?.minus(1)
+        if (!sourceRef.matches(id)) null else id.substring(1).toIntOrNull()?.takeIf { it in 1..articleCount }?.minus(1)
     }.distinct().sorted()
     CitedFact(fact.statement.trim(), indexes)
 }
@@ -88,14 +90,16 @@ internal fun headlineHasUnconfirmedFigure(
     val figuresByFact = facts.map { fact -> figures(fact.statement) to fact.sourceIndexes }
     val figuresByArticle = articles.map { figures("${it.title}\n${it.description}") }
     return targets.any { figure ->
-        figuresByFact.asSequence()
-            .filter { (stated, _) -> figure in stated }
-            .flatMap { (_, indexes) -> indexes.asSequence() }
-            .distinct()
-            .filter { index -> figure in figuresByArticle.getOrNull(index).orEmpty() }
-            .map { index -> newsSourceFamily(articles[index].originalUrl) }
-            .distinct()
-            .take(2)
-            .count() < 2
+        // Two different claims may happen to use the same number and unit.
+        // Never pool their independent citations to corroborate either claim.
+        val matchingFacts = figuresByFact.filter { (stated, _) -> figure in stated }
+        // We cannot tell which of two same-valued facts the headline means.
+        // Keep the caution if either one lacks sufficient cited evidence.
+        matchingFacts.isEmpty() || matchingFacts.any { (_, indexes) ->
+            indexes.asSequence()
+                .filter { index -> figure in figuresByArticle.getOrNull(index).orEmpty() }
+                .map { index -> newsSourceFamily(articles[index].originalUrl) }
+                .distinct().take(2).count() < 2
+        }
     }
 }

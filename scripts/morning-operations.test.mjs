@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
 
 const workflow = (await readFile(new URL('../.github/workflows/morning-briefing.yml', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
 const guardian = (await readFile(new URL('../.github/workflows/delivery-guardian.yml', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
@@ -64,4 +65,27 @@ test('manual delivery status has a separate read-only branch', () => {
   const diagnostic = body.slice(start, body.indexOf('elif [[ "$OPERATION" == "status"', start));
   assert.match(diagnostic, /briefings\/delivery-status/);
   assert.doesNotMatch(diagnostic, /-X POST|regenerate|dispatch-all/);
+});
+
+test('after the recovery window, only a valid persisted same-day result can confirm provider acceptance', () => {
+  const body = step('Dispatch after recovered generation');
+  const guard = body.slice(body.indexOf('if [[ "$time"'), body.indexOf('endpoint="dispatch"'));
+  assert.doesNotMatch(guard, /-X POST|briefings\/catch-up|briefings\/dispatch/);
+  assert.match(guard, /briefings\/delivery-status/);
+  assert.match(guard, /\[\[ "\$verdict" == "PROVIDER_ACCEPTED" \|\| "\$verdict" == "NO_TARGETS" \]\]/);
+  const code = guard.match(/node <<'NODE'\n([\s\S]*?)\n\s+NODE\n/)[1];
+  const ok = {date: '2026-12-01', newsReady: true, targetDevices: 3, providerAccepted: 3, failed: 0, pending: 0};
+  for (const [overrides, expected] of [
+    [{}, 'PROVIDER_ACCEPTED'], [{targetDevices: 0, providerAccepted: 0}, 'NO_TARGETS'],
+    [{providerAccepted: 1, pending: 1, failed: 1}, 'UNDELIVERED_REMAIN'],
+    [{newsReady: false}, 'NEWS_NOT_READY'], [{date: '2026-11-30'}, 'STATUS_UNAVAILABLE'],
+    [{failed: null}, 'STATUS_UNAVAILABLE'], [{providerAccepted: 0}, 'STATUS_UNAVAILABLE'],
+    [null, 'STATUS_UNAVAILABLE'],
+  ]) {
+    const result = spawnSync(process.execPath, ['-e', code], {encoding: 'utf8', env: {
+      ...process.env, SNAPSHOT: overrides ? JSON.stringify({...ok, ...overrides}) : '', EXPECTED_DATE: ok.date,
+    }});
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), expected);
+  }
 });

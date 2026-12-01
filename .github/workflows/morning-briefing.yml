@@ -334,8 +334,32 @@ jobs:
           time="$(TZ=Asia/Seoul date +%H:%M)"
           if [[ "$time" < "07:30" || ! "$time" < "13:30" ]]; then
             echo "- 발송 미실행: 정기·누락 복구 시간 밖입니다 (${time} KST)." >> "$GITHUB_STEP_SUMMARY"
-            echo "status=OUTSIDE_DELIVERY_WINDOW" >> "$GITHUB_OUTPUT"
-            exit 0
+            if [[ "$time" < "07:30" ]]; then
+              echo "status=OUTSIDE_DELIVERY_WINDOW" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            # A late workflow is not evidence of delivery. Read only the
+            # persisted aggregate, and never expose the response or send here.
+            expected_date="$(TZ=Asia/Seoul date +%F)"
+            snapshot="$(curl --fail --silent --show-error --retry 2 --max-time 30 \
+              "https://morningnews.coders.kr/api/admin/briefings/delivery-status" \
+              -H "X-Briefing-Admin-Token: $ADMIN_TOKEN")" || snapshot=''
+            verdict="$(SNAPSHOT="$snapshot" EXPECTED_DATE="$expected_date" node <<'NODE'
+          let s;
+          try { s = JSON.parse(process.env.SNAPSHOT); } catch {}
+          const counts = [s?.targetDevices, s?.providerAccepted, s?.failed, s?.pending];
+          const valid = s?.date === process.env.EXPECTED_DATE && typeof s.newsReady === 'boolean'
+            && counts.every(n => Number.isSafeInteger(n) && n >= 0)
+            && counts[0] === counts[1] + counts[2] + counts[3];
+          console.log(!valid ? 'STATUS_UNAVAILABLE' : !s.newsReady ? 'NEWS_NOT_READY'
+            : s.pending + s.failed > 0 ? 'UNDELIVERED_REMAIN'
+            : s.targetDevices === 0 ? 'NO_TARGETS' : 'PROVIDER_ACCEPTED');
+          NODE
+            )"
+            echo "status=$verdict" >> "$GITHUB_OUTPUT"
+            echo "- 복구 종료 후 저장된 발송 상태: $verdict (추가 발송 없음)" | tee -a "$GITHUB_STEP_SUMMARY"
+            [[ "$verdict" == "PROVIDER_ACCEPTED" || "$verdict" == "NO_TARGETS" ]]
+            exit $?
           fi
           endpoint="dispatch"
           if [[ ! "$time" < "08:00" ]]; then endpoint="catch-up"; fi
