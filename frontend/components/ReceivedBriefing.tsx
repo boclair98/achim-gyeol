@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronDown, Mail, RefreshCw } from "lucide-react";
 import type { Briefing, Story } from "@/lib/briefing";
-import { fragmentStoryId, koreaToday, safeNewsUrl } from "@/lib/daily-letter";
+import { fragmentStoryId, koreaToday, safeNewsUrl, validEditionDate } from "@/lib/daily-letter";
 import { composeReceivedReading, relatedGlossaryTerm } from "@/lib/received-reading";
 import { readReceivedStorage, receivedApiBase, receivedDeviceHeaders, useReceivedEdition, writeReceivedStorage, type ReceivedEditionResult } from "@/lib/use-received-edition";
 import styles from "./ReceivedBriefing.module.css";
@@ -22,8 +22,14 @@ export function ReceivedBriefing() {
   const { date, fragment, result, retry } = useReceivedEdition();
   const data = result.data;
   const isReadable = (result.state === "ready" || result.state === "cached") && data;
-  const notice = result.state === "cached" ? "연결이 원활하지 않아 이 기기에 저장된 뉴스레터를 보여드려요."
-    : data && !data.productionReady ? "먼저 준비된 뉴스를 전해요. 내용이 보완될 수 있어요."
+  const retryFromStatus = useRef(false);
+  useEffect(() => {
+    if (!isReadable || !retryFromStatus.current) return;
+    retryFromStatus.current = false;
+    if (document.activeElement === document.body) document.getElementById("received-edition-title")?.focus();
+  }, [isReadable]);
+  const notice = result.state === "cached" ? "최신 내용을 확인하지 못해 이 기기에 저장된 뉴스레터를 보여드려요."
+    : data && !data.productionReady ? "최종 발행본이 아니에요. 지금 읽을 수 있는 기사만 모았어요."
     : !date && data?.briefingDate && data.briefingDate !== koreaToday() ? "가장 최근에 발행한 뉴스레터예요."
     : "";
 
@@ -43,7 +49,8 @@ export function ReceivedBriefing() {
         {notice && <p className={styles.notice} role="status">{notice}</p>}
         <ReceivedEdition key={data.id} briefing={data} fragment={fragment}
           report={result.state === "ready" && data.productionReady === true && data.briefingDate === koreaToday()} />
-      </> : <ReceivedEditionStatus state={result.state} date={date} onRetry={retry} />}
+      </> : <ReceivedEditionStatus state={result.state} date={date || (result.state === "empty" ? result.data.briefingDate ?? null : null)}
+        onRetry={() => { retryFromStatus.current = true; retry(); }} />}
       <footer className={styles.sheetFooter}>
         <p>세상을 읽는 시간, 아침결.</p>
         <nav aria-label="뉴스레터 안내">
@@ -59,23 +66,35 @@ export function ReceivedBriefing() {
 export function ReceivedEditionStatus({ state, date, onRetry, heading: Heading = "h1" }: {
   state: ReceivedEditionResult["state"]; date: string | null; onRetry: () => void; heading?: "h1" | "h2";
 }) {
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const loading = state === "loading";
+  const editionDate = date && validEditionDate(date) ? date : null;
+  const [year, month, day] = editionDate?.split("-") ?? [];
+  const archiveFirst = state === "empty" || state === "invalid";
   const title = loading ? "뉴스레터를 불러오고 있어요"
-    : state === "empty" ? "아직 읽을 뉴스가 없어요"
+    : state === "empty" ? "이번 뉴스레터에 기사가 없어요"
     : state === "invalid" ? "발행일 링크를 확인해 주세요"
     : "뉴스레터를 열지 못했어요";
-  const description = loading ? "잠시만 기다려 주세요."
-    : state === "empty" ? "이 발행일에 준비된 뉴스가 아직 없어요."
-    : state === "invalid" ? "지난 뉴스에서 원하는 날짜를 다시 선택해 주세요."
-    : date ? `${date} 발행본을 불러오지 못했어요. 연결 상태를 확인하거나 지난 뉴스를 열어보세요.`
-    : "연결 상태를 확인하고 다시 시도해 주세요.";
+  const description = loading ? ""
+    : state === "empty" ? "지난 뉴스에서 다른 날의 기사를 읽어보세요."
+    : state === "invalid" ? "링크에 담긴 날짜가 올바르지 않아요. 지난 뉴스에서 발행일을 선택해 주세요."
+    : "기사가 있는지 확인하지 못했어요. 다시 불러오거나 지난 뉴스를 살펴보세요.";
+  // Explicit native tab order keeps this recovery link reachable on mobile WebKit, too.
+  const archive = <Link href="/archive" tabIndex={0} className={archiveFirst ? styles.statusPrimary : styles.statusSecondary} prefetch={false}>
+    지난 뉴스 보기 <ArrowRight size={16} aria-hidden="true" />
+  </Link>;
+  const retry = <button className={archiveFirst ? styles.statusSecondary : styles.statusPrimary} type="button" onClick={() => {
+    titleRef.current?.focus({ preventScroll: true });
+    onRetry();
+  }}><RefreshCw size={16} aria-hidden="true" /> 다시 불러오기</button>;
   return <section className={styles.state} aria-busy={loading}>
-    <div role="status"><Heading>{title}</Heading><p>{description}</p></div>
+    {editionDate && <time dateTime={editionDate} className={styles.statusDate}>{year}년 {Number(month)}월 {Number(day)}일</time>}
+    <div role="status"><Heading className={styles.statusTitle} ref={titleRef} tabIndex={-1}>{title}</Heading>
+      {description && <p>{description}</p>}
+    </div>
     {!loading && <div className={styles.stateActions}>
-      {state !== "invalid" && <button className={styles.action} type="button" onClick={onRetry}>
-        <RefreshCw size={16} aria-hidden="true" /> 다시 불러오기
-      </button>}
-      <Link href="/archive" className={styles.textAction} prefetch={false}>지난 뉴스 보기 <ArrowRight size={16} aria-hidden="true" /></Link>
+      {archiveFirst ? archive : retry}
+      {state === "empty" ? retry : !archiveFirst ? archive : null}
     </div>}
   </section>;
 }
@@ -181,7 +200,7 @@ function ReceivedEdition({ briefing, fragment, report }: { briefing: Briefing; f
     <header className={styles.intro}>
       <time className={styles.editionEyebrow} dateTime={briefingDate}>{dateLabel} 발행</time>
       <div className={styles.editionMeta}>
-        <h1>어제의 핵심 뉴스</h1>
+        <h1 id="received-edition-title" tabIndex={-1}>어제의 핵심 뉴스</h1>
         <p className={styles.editionFacts}>뉴스 {stories.length}건{briefing.readMinutes > 0 && <> · 전체 약 {briefing.readMinutes}분</>}</p>
       </div>
     </header>

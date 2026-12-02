@@ -53,12 +53,18 @@ test("archive separates loading, failure, and successful retry without fixture n
 });
 
 test("archive distinguishes no published editions from filtered zero results", async ({ page }) => {
-  await page.route("**/api/briefings", route => route.fulfill({ json: [] }));
-  await page.goto("/archive/");
-  await expect(page.getByText("아직 발행된 브리핑이 없습니다.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "필터 초기화" })).toHaveCount(0);
-  await page.route("**/api/briefings", route => route.fulfill({ json: [archiveEntry] }));
+  const emptyDay = { ...archiveEntry, briefingDate: "2026-12-02", dateLabel: "12월 2일 수요일", categories: ["기타"], headlines: [], storyCount: 0 };
+  for (const pageOfEditions of [[], [emptyDay]]) {
+    await page.route("**/api/briefings", route => route.fulfill({ json: pageOfEditions }));
+    await page.goto("/archive/");
+    await expect(page.getByText("아직 발행된 브리핑이 없습니다.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "필터 초기화" })).toHaveCount(0);
+  }
+  await page.route("**/api/briefings", route => route.fulfill({ json: [emptyDay, archiveEntry] }));
   await page.reload();
+  await expect(page.locator(".edition-card a")).toHaveCount(1);
+  await expect(page.locator(".edition-card a")).toHaveAttribute("href", "/briefing/?date=2026-11-23");
+  await expect(page.locator(".archive-hero aside")).toContainText("1개");
   await expect(page.getByRole("navigation", { name: "보관함 분야" }).getByRole("button")).toHaveText(["전체", "국제", "스포츠"]);
   await expect(page.getByText("분야를 고르면 해당 분야가 포함된 날짜의 브리핑을 보여드려요.")).toBeVisible();
   await page.getByRole("button", { name: "스포츠", exact: true }).click();

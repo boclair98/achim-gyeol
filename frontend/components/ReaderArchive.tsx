@@ -30,7 +30,7 @@ function readEditions(value: unknown): ArchiveEdition[] {
       storyCount: entry.storyCount as number,
       headlines: entry.headlines,
     };
-  });
+  }).filter(edition => edition.storyCount > 0);
 }
 
 export function ReaderArchive() {

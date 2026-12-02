@@ -161,8 +161,77 @@ test("missing images and outdated article links do not hide the remaining headli
   await expect(page.locator("#news-700").getByText("이 뉴스의 맥락", { exact: true })).toHaveCount(0);
   await mockEdition(page, edition(0));
   await page.goto(recipient);
-  await expect(page.getByRole("heading", { name: "아직 읽을 뉴스가 없어요" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "이번 뉴스레터에 기사가 없어요" })).toBeVisible();
   await expect(page.getByRole("link", { name: "지난 뉴스 보기" })).toHaveAttribute("href", "/archive/");
+});
+
+test("dated empty editions offer the archive first and keep keyboard focus across same-date retries", async ({ page }) => {
+  const calls: string[] = [];
+  let release = () => {};
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/briefings/**", async route => {
+    calls.push(new URL(route.request().url()).pathname);
+    if (calls.length === 1) return route.fulfill({ status: 503, body: "" });
+    if (calls.length === 2) { await waiting; return route.fulfill({ json: edition(0) }); }
+    return route.fulfill({ json: edition(2) });
+  });
+  await page.goto(recipient);
+  const title = page.getByRole("heading", { level: 1 });
+  const retry = page.getByRole("button", { name: "다시 불러오기" });
+  const archive = page.getByRole("link", { name: "지난 뉴스 보기" });
+  await expect(title).toHaveText("뉴스레터를 열지 못했어요");
+  await expect(page.locator("time")).toHaveText("2024년 4월 15일");
+  await expect(page.locator("section").getByRole("button").first()).toBeVisible();
+  await retry.press("Enter");
+  await expect(title).toHaveText("뉴스레터를 불러오고 있어요");
+  await expect(title).toBeFocused();
+  release();
+  await expect(title).toHaveText("이번 뉴스레터에 기사가 없어요");
+  await expect(title).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(archive).toBeFocused();
+  await expect(archive).toHaveAttribute("href", "/archive/");
+  for (const viewport of viewports) {
+    await page.setViewportSize(viewport);
+    expect((await archive.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await retry.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await page.keyboard.press("Tab");
+  await expect(retry).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(title).toHaveText("어제의 핵심 뉴스");
+  await expect(title).toBeFocused();
+  expect(calls).toEqual(Array(3).fill(`/api/briefings/${date}`));
+});
+
+test("undated, malformed, partial, and truly empty editions never imply the same status", async ({ page }) => {
+  test.setTimeout(60_000);
+  let latest = edition(0);
+  await page.route("**/api/briefings/today", route => route.fulfill({ json: latest }));
+  await page.goto("/briefing/delivery/");
+  await expect(page.getByRole("heading", { name: "이번 뉴스레터에 기사가 없어요" })).toBeVisible();
+  await expect(page.locator("time")).toHaveAttribute("datetime", date);
+  latest = { ...edition(0), briefingDate: "" };
+  await page.getByRole("button", { name: "다시 불러오기" }).click();
+  await expect(page.locator("time")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "이번 뉴스레터에 기사가 없어요" })).toBeVisible();
+  await page.goto("/briefing/delivery/?date=2024-02-31");
+  await expect(page.getByRole("heading", { name: "발행일 링크를 확인해 주세요" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "다시 불러오기" })).toHaveCount(0);
+  await expect(page.locator("time")).toHaveCount(0);
+  await mockEdition(page, { ...edition(1), productionReady: false });
+  await page.goto(recipient);
+  await expect(page.getByText(/최종 발행본이 아니에요/)).toBeVisible();
+  await expect(page.locator("[data-received-story]")).toHaveCount(1);
+  await mockEdition(page, edition(0));
+  await page.goto(preview);
+  await expect(page.getByRole("heading", { level: 2, name: "이번 뉴스레터에 기사가 없어요" })).toBeVisible();
+  await expect(page.locator("iframe")).toHaveCount(0);
+  latest = { ...edition(1), briefingDate: "" };
+  await page.goto("/briefing/delivery/preview/");
+  await expect(page.getByRole("heading", { level: 2, name: "뉴스레터를 열지 못했어요" })).toBeVisible();
+  await expect(page.locator("iframe")).toHaveCount(0);
 });
 
 test("an article explains the gist first, then shows grounded details without hiding the sources", async ({ page }) => {

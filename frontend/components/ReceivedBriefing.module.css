@@ -81,7 +81,7 @@
   justify-content: space-between;
   gap: 5px 14px;
 }
-.intro h1, .state h1, .previewHeader h1 {
+.intro h1, .previewHeader h1 {
   margin: 7px 0 8px;
   font-size: clamp(28px, 6.6vw, 38px);
   line-height: 1.18;
@@ -165,9 +165,20 @@
 .leadItem .teaser { max-width: 66ch; font-size: 17px; }
 
 .notice { margin: 16px 0 0; border-left: 3px solid var(--rule); padding: 5px 12px; color: var(--muted); font-size: 14px; }
-.state { padding: 48px 0; }
-.state p { margin: 10px 0 0; color: var(--muted); }
-.stateActions, .previewActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-top: 16px; }
+.state { max-width: 660px; padding-block: clamp(40px, 7vw, 76px); }
+.statusDate { display: block; margin-bottom: 10px; color: var(--action); font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.statusTitle { margin: 0; font-size: clamp(26px, 4.6vw, 34px); font-weight: 700; line-height: 1.35; letter-spacing: -.045em; }
+.statusTitle:focus-visible, .intro h1:focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
+.state p { margin: 12px 0 0; color: var(--muted); line-height: 1.65; }
+.stateActions, .previewActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; }
+.stateActions { margin-top: 24px; }
+.statusPrimary, .statusSecondary {
+  display: inline-flex; justify-content: center; align-items: center; gap: 7px; min-height: 46px; padding: 9px 15px;
+  border: 1px solid transparent; border-radius: 10px; font: inherit; font-size: 15px; font-weight: 650; text-decoration: none; cursor: pointer;
+}
+.statusPrimary { color: var(--paper); background: var(--action); }
+.statusSecondary { color: var(--action); background: transparent; border-color: var(--rule); }
+.statusPrimary svg, .statusSecondary svg { flex: none; }
 .action, .textAction {
   display: inline-flex;
   align-items: center;
@@ -344,7 +355,7 @@
 .previewButtons { padding-top: 0; }
 .previewButtons .previewActions { margin-top: 0; }
 .previewWrap > .state { padding: 30px 20px; }
-.previewWrap .state h2 { margin: 0; font-size: 22px; font-weight: 700; }
+.previewWrap .statusTitle { font-size: clamp(23px, 4vw, 28px); }
 .mailFrame { display: block; width: 100%; min-height: 180px; border: 0; background: var(--canvas); }
 
 @media (min-width: 768px) {
@@ -361,6 +372,7 @@
   .takeaway { padding-inline-start: 18px; }
   .previewWrap { border: 1px solid var(--rule); border-radius: 18px; background: var(--paper); }
   .previewHeader { padding-inline: 48px; }
+  .previewWrap > .state { padding-inline: 48px; }
   .mailFrame { border-radius: 0 0 18px 18px; }
 }
 
@@ -395,6 +407,8 @@
 }
 
 @media (hover: hover) {
+  .statusPrimary:hover { text-decoration: underline; text-underline-offset: 4px; }
+  .statusSecondary:hover { background: var(--soft); }
   .row:hover { background: var(--brand-soft); }
   .row:hover strong, .neighbors a:hover > strong { color: var(--action); }
   .row:hover .rowAction { text-decoration: underline; text-underline-offset: 4px; }

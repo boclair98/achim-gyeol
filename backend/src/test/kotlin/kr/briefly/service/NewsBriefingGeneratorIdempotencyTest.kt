@@ -30,6 +30,25 @@ class NewsBriefingGeneratorIdempotencyTest {
     }
 
     @Test
+    fun `이미 공개된 빈 안내판은 비강제 요청에서도 기사 공급원을 다시 조회한다`() {
+        val date = LocalDate.of(2026, 12, 2)
+        val provider = mock(NewsProvider::class.java)
+        val summarizer = mock(AiSummarizer::class.java)
+        val repository = mock(BriefingEditionRepository::class.java)
+        val notice = BriefingEdition(date, "수집 지연 안내", pipelineGenerated = true, editorialState = EditorialState.AUTO_APPROVED)
+        `when`(repository.findByBriefingDate(date)).thenReturn(notice)
+        val generator = NewsBriefingGenerator(listOf(provider), summarizer, null, ArticleClusterer(), QualityGate(), BriefingCoveragePolicy(1, 1), repository)
+
+        val result = generator.generate(date, force = false)
+
+        val requestedDates = mockingDetails(provider).invocations.filter { it.method.name == "searchForDate" }
+            .map { it.getArgument<LocalDate>(1) }
+        assertThat(requestedDates).isNotEmpty().containsOnly(date.minusDays(1))
+        assertThat(result.publishedStories).isZero()
+        verifyNoInteractions(summarizer)
+    }
+
+    @Test
     fun `같은 날짜의 생성본이 있으면 외부 API를 다시 호출하지 않는다`() {
         val date = LocalDate.of(2026, 8, 13)
         val provider = mock(NewsProvider::class.java)

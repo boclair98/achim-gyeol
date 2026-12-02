@@ -23,7 +23,8 @@ export function ReceivedMailPreview() {
         <p>받은편지함에서 볼 디자인이에요. 실제로 발송한 메일은 아니에요.</p>
       </header>
       {result.state === "ready" && edition && validDate ? <MailPreview key={edition.id} briefing={edition} date={validDate} />
-        : <ReceivedEditionStatus state={result.state === "ready" ? "empty" : result.state} date={date} onRetry={retry} heading="h2" />}
+        : <ReceivedEditionStatus state={result.state === "ready" ? "error" : result.state}
+            date={date || (result.state === "empty" ? validDate : null)} onRetry={retry} heading="h2" />}
     </div>
   </main>;
 }
