@@ -64,10 +64,27 @@ class ArticleClustererTest {
             article("SMR·양자 포함 첨단기술 씨앗 육성안 공개", "c-daily.kr", "https://c-daily.kr/seed"),
         )
 
-        val clusters = clusterer.cluster(Category.TECH, articles)
+        val base = OffsetDateTime.parse("2026-11-23T11:00:00+09:00")
+        val permutations = listOf("012", "021", "102", "120", "201", "210")
+        for (order in permutations) {
+            val reports = order.mapIndexed { index, id -> articles[id.digitToInt()].copy(publishedAt = base.minusHours(index.toLong())) }
+            val clusters = clusterer.cluster(Category.TECH, reports)
+            assertThat(clusters).hasSize(1)
+            assertThat(clusters.first().articles).hasSize(3)
+        }
+    }
 
-        assertThat(clusters).hasSize(1)
-        assertThat(clusters.first().articles).hasSize(3)
+    @Test
+    fun `서로 다른 주제를 병렬로 나열한 종합 기사가 두 사건의 독립 근거를 합치진 않는다`() {
+        val base = OffsetDateTime.parse("2026-11-23T11:00:00+09:00")
+        val reports = listOf(
+            article("서울 한국은행 기준금리 인하", "a.example", "https://a.example/rate"),
+            article("서울 학교 급식 파업", "b.example", "https://b.example/strike"),
+            article("서울 한국은행 기준금리 인하 · 서울 학교 급식 파업", "c.example", "https://c.example/roundup"),
+        ).mapIndexed { i, report -> report.copy(publishedAt = base.minusHours(i.toLong())) }
+        val cluster = clusterer.cluster(Category.SOCIETY, reports).single()
+        assertThat(cluster.articles).hasSize(2)
+        assertThat(cluster.articles.map { it.originalUrl }).contains("https://c.example/roundup")
     }
 
     private fun article(title: String, publisher: String, url: String) = CollectedArticle(

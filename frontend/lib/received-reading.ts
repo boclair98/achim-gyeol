@@ -9,6 +9,7 @@ const meaningfulQualifiers = [
   /않|아니|아닌|없|못했|못하|미확인|부인|보류/u, /이상|초과/u, /이하|미만/u,
   /인하|하락|급락|감소/u, /인상|상승|급등|증가/u, /이전|앞서/u, /이후|뒤에/u,
   /보도|전했다/u, /금지|제한/u, /허용|해제/u,
+  /일부/u, /최대/u, /최소/u, /(?:약|대략)\s*\d/u,
 ];
 const koreanDomainSuffixes = new Set(["co.kr", "or.kr", "go.kr", "ac.kr", "ne.kr"]);
 const caveatPattern = /확인되지 않|확인할 수 없|확인하기 어려|확인하지 못|확정되지 않|확정할 수 없|확정하기 어려|판단하기 어려|특정할 수 없|알 수 없|출처.{0,25}엇갈/u;
@@ -131,6 +132,10 @@ export function composeReceivedReading(story: Story) {
   for (const item of ordinary([...lead, ...claims])) {
     if (keyPoints.length >= 2) break;
     if (item.length > 110 || keyPoints.join("").length + item.length > 165 || seen.some(prior => alreadySaid(item, prior))) continue;
+    // A short recap should not spend both lines on the same figure. This
+    // is a layout decision, never evidence that two claims mean the same thing.
+    const figures = figureSignature(item);
+    if (figures && keyPoints.some(point => figureSignature(point) === figures)) continue;
     keyPoints.push(item);
     seen.push(item);
   }
@@ -140,7 +145,19 @@ export function composeReceivedReading(story: Story) {
     if (next) { keyPoints.push(next); seen.push(next); }
   }
   const body = unique(ordinary([...plain, ...summary, ...lead]), seen);
-  const explanation = body.filter(text => text.length <= 165).slice(0, 2);
+  // Prefer a new detail over repeating the opening figure or subject.
+  // This only chooses the preview; every other sentence remains in rest.
+  const explanation: string[] = [];
+  const highlightFigures = new Set(keyPoints.map(figureSignature).filter(Boolean));
+  const previewWords = new Set<string>();
+  for (const text of body) {
+    if (text.length > 165 || highlightFigures.has(figureSignature(text))) continue;
+    const words = wordSequence(text).filter(word => word.length >= 3);
+    if (words.some(word => previewWords.has(word))) continue;
+    explanation.push(text);
+    words.forEach(word => previewWords.add(word));
+    if (explanation.length === 2) break;
+  }
   const rest = body.filter(text => !explanation.includes(text));
   return {
     keyPoints,

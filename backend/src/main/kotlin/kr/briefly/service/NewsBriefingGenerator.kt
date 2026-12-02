@@ -180,11 +180,29 @@ class ArticleClusterer {
         val groups = mutableListOf<MutableList<IndexedArticle>>()
 
         unique.forEach { article ->
-            val target = groups
+            val matches = groups
                 .map { group -> group to group.maxOf { existing -> eventSimilarity(article, existing) } }
                 .filter { (_, score) -> score >= 0.36 }
-                .maxByOrNull { (_, score) -> score }
-                ?.first
+            val target = matches.maxByOrNull { it.second }?.first
+            // A later bridge can rescue two otherwise isolated reports, but must
+            // not merge established clusters or a roundup of unrelated subjects.
+            if (matches.size == 2 && matches.all { (group, score) ->
+                    group.size == 1 && score >= 0.42 && commonElements(group.single().title.tokens, article.title.tokens) >= 2
+                }) {
+                val left = matches[0].first
+                val right = matches[1].first
+                val originals = listOf(left.single(), right.single(), article)
+                // A short shared location/section label (e.g. 서울) isn't an anchor.
+                val anchor = article.title.tokens.any {
+                    it.length >= 4 && it in left.single().title.tokens && it in right.single().title.tokens
+                }
+                if (anchor && originals.distinctBy { newsSourceFamily(it.article.originalUrl) }.size == 3) {
+                    left.addAll(right)
+                    left.add(article)
+                    groups.remove(right)
+                    return@forEach
+                }
+            }
             if (target == null) groups.add(mutableListOf(article)) else target.add(article)
         }
 
@@ -550,7 +568,7 @@ class NewsBriefingGenerator(
         }
 
         val figureNeedsReview = headlineHasUnconfirmedFigure(summary.title, summary.oneLineSummary, citedFacts, articles)
-        val figureCaution = "일부 수치는 서로 다른 두 출처에서 같은 값과 단위로 확인하지 못했어요."
+        val figureCaution = "일부 수치는 두 출처에서 값·단위·범위 표현까지 일치하는지 확인하지 못했어요."
         val originalCaution = summary.uncertainty?.trim()?.take(600)?.takeIf(String::isNotBlank)
         val cautionWithFigure = listOfNotNull(originalCaution, figureCaution).joinToString(" ")
         val uncertainty = if (figureNeedsReview && cautionWithFigure.length <= 600) cautionWithFigure else originalCaution

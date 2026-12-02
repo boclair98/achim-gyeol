@@ -100,6 +100,23 @@ test("an evidence paraphrase cannot silently broaden a qualified report in the r
   assert.ok(!reading.keyPoints.includes(broader));
 });
 
+test("a recap does not repeat its headline figure or discard other facts with that figure", () => {
+  const lead = "한전 시스템에서 약 152만 명의 개인정보가 유출됐다.";
+  const detail = "유출 규모는 약 152만 명으로 파악됐다.";
+  const other = "약 152만 명에게 사고 안내문을 발송했다.";
+  const response = "한전은 정보보안체계를 개선하겠다고 밝혔다.";
+  const reading = composeReceivedReading({
+    title: "한전 개인정보 유출", oneLineSummary: lead, summary: [detail, other, response].join(" "),
+    plainExplanation: "개인정보가 담긴 두 서비스의 이용자가 영향을 받았다.",
+    verificationStatus: "VERIFIED",
+    claims: [detail, other, response].map(statement => ({ statement, sources: crossLinks })),
+  });
+  assert.deepEqual(reading.keyPoints, [lead, response]);
+  assert.deepEqual(reading.explanation, ["개인정보가 담긴 두 서비스의 이용자가 영향을 받았다."]);
+  assert.ok([...reading.explanation, ...reading.rest].includes(other));
+  assert.ok([...reading.explanation, ...reading.rest].includes(detail));
+});
+
 test("a long, complete sentence is readable in the expanded body rather than cut off", () => {
   const long = "내용을 덜어내지 않는지 확인하는 검증 문장".repeat(12) + "입니다.";
   const reading = composeReceivedReading({ title: "검증 기사", oneLineSummary: "", summary: long, whyItMatters: "" });

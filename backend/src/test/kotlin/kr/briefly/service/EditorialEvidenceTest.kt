@@ -96,6 +96,22 @@ class EditorialEvidenceTest {
     }
 
     @Test
+    fun `최댓값 추정값 확정값을 같은 숫자라는 이유로 혼동하지 않는다`() {
+        fun uncertain(headline: String, a: String, b: String, fact: String = headline) =
+            headlineHasUnconfirmedFigure(headline, "", listOf(CitedFact(fact, listOf(0, 1))),
+                listOf(article("https://a.example/a", a), article("https://b.example/b", b)))
+        assertThat(uncertain("100명 지원", "최대 100명 지원", "100명 이하 지원")).isTrue()
+        assertThat(uncertain("최대 100명 지원", "최대 100명 지원", "100명 이하 지원")).isFalse()
+        assertThat(uncertain("100명 이상 지원", "최소 100명 지원", "100명 초과 지원")).isTrue()
+        assertThat(uncertain("100명 미만 지원", "100명 이하 지원", "100명 미만 지원")).isTrue()
+        assertThat(uncertain("100명 지원", "100명 지원", "100명 지원", "약 100명 지원")).isTrue()
+        assertThat(uncertain("약 100명 지원", "100여 명 지원", "100명가량 지원")).isFalse()
+        assertThat(uncertain("약 100명 지원", "최대 약 100명 지원", "약 100명 지원")).isTrue()
+        assertThat(uncertain("신청 기간 3개월", "신청 대상 3개", "신청 기간 3개월")).isTrue()
+        assertThat(uncertain("계약 100건", "계약 100건", "100건 계약")).isFalse()
+    }
+
+    @Test
     fun `임의 정수나 잘못된 표식은 기사 출처 ID로 쓰지 않는다`() {
         val fact = AiFact("인원은 100명이다.", listOf("1", "S+1", "S01", "S0", "S3", "S2", "S2"))
         assertThat(resolveCitedFacts(listOf(fact), 2).single().sourceIndexes).containsExactly(1)
@@ -177,7 +193,7 @@ class EditorialEvidenceTest {
         assertThat(result.deliveryReady).isTrue()
         assertThat(result.publishedStories).isEqualTo(1)
         assertThat(story.verificationStatus).isEqualTo(VerificationStatus.DEVELOPING)
-        assertThat(story.uncertainty).contains("같은 값과 단위로 확인하지 못했어요")
+        assertThat(story.uncertainty).contains("값·단위·범위 표현까지 일치하는지 확인하지 못했어요")
         assertThat(story.sources.map { it.url }).containsExactlyElementsOf(reports.map(CollectedArticle::originalUrl))
         assertThat(story.claims.first().sourceIndexes).isEqualTo("0,1")
         assertThat(result.editorialPassApplied).isTrue()

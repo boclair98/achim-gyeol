@@ -97,12 +97,15 @@ function ReceivedEdition({ briefing, fragment, report }: { briefing: Briefing; f
     categoryCounts.set(name, (categoryCounts.get(name) ?? 0) + 1);
   }
   const category = categoryCounts.size > 1 && categoryCounts.has(requestedCategory) ? requestedCategory : "";
+  const inSection = (item: Story) => !category || (item.category.trim() || "기타") === category;
+  const sectionStories = category ? stories.filter(inSection) : stories;
   const readRef = useRef(read);
   const [font, setFont] = useState<FontSize>(() => {
     const saved = readReceivedStorage(fontKey);
     return saved === "small" || saved === "large" ? saved : "normal";
   });
-  const nextUnread = stories.find(item => !read.has(item.id));
+  const nextUnread = sectionStories.find(item => !read.has(item.id));
+  const openedInSection = category ? sectionStories.filter(item => read.has(item.id)).length : read.size;
 
   useEffect(() => {
     if (report) void reportReaderEvent("BRIEFING_OPEN", id);
@@ -152,6 +155,11 @@ function ReceivedEdition({ briefing, fragment, report }: { briefing: Briefing; f
 
   if (story) {
     const date = briefingDate ? `?date=${encodeURIComponent(briefingDate)}` : "";
+    // A pasted hash may refer to an article outside the selected section.
+    const scope = category && inSection(story) ? category : "";
+    const sequence = scope ? sectionStories : stories;
+    const offset = scope ? sequence.findIndex(item => item.id === story.id) : position;
+    const next = sequence[offset + 1];
     return <div className={styles.reading} data-font={font}>
       <div className={styles.readingBar}>
         <a href={`#${contentsId}`} className={styles.textAction}><ArrowLeft size={18} aria-hidden="true" /> 뉴스 목록</a>
@@ -159,28 +167,28 @@ function ReceivedEdition({ briefing, fragment, report }: { briefing: Briefing; f
           {fontOptions.map(([size, label, accessibleLabel]) => <button type="button" key={size} aria-label={accessibleLabel} aria-pressed={size === font}
             onClick={() => { setFont(size); writeReceivedStorage(fontKey, size); }}>{label}</button>)}
         </div>
-        {stories[position + 1] && <a href={storyAnchor(stories[position + 1].id)} className={styles.nextQuick} aria-label="다음 뉴스">
+        {next && <a href={storyAnchor(next.id)} className={styles.nextQuick} aria-label={scope ? `다음 ${scope} 기사` : "다음 뉴스"}>
           <span>다음</span><ArrowRight size={18} aria-hidden="true" />
         </a>}
       </div>
       <ReceivedStory key={story.id} story={story} dateLabel={dateLabel} date={briefingDate}
-        position={position + 1} total={stories.length} publicHref={`/briefing/${date}${storyAnchor(story.id)}`} canReport={report} />
-      <ArticleNeighbors previous={stories[position - 1]} next={stories[position + 1]} />
+        position={offset + 1} total={sequence.length} scope={scope} publicHref={`/briefing/${date}${storyAnchor(story.id)}`} canReport={report} />
+      <ArticleNeighbors previous={sequence[offset - 1]} next={next} scope={scope} />
     </div>;
   }
 
   return <>
     <header className={styles.intro}>
-      <h1>어제의 핵심 뉴스</h1>
+      <time className={styles.editionEyebrow} dateTime={briefingDate}>{dateLabel} 발행</time>
       <div className={styles.editionMeta}>
-        <time className={styles.editionEyebrow} dateTime={briefingDate}>{dateLabel} 발행</time>
+        <h1>어제의 핵심 뉴스</h1>
         <p className={styles.editionFacts}>뉴스 {stories.length}건{briefing.readMinutes > 0 && <> · 전체 약 {briefing.readMinutes}분</>}</p>
       </div>
     </header>
-    {read.size > 0 && <aside className={styles.readProgress} aria-label="이 기기의 읽기 기록">
-      <div><span>{read.size === stories.length ? "이번 편을 모두 열어봤어요" : "읽던 이야기, 이어서"}</span>
-        <strong>{read.size} / {stories.length}편 열어봄</strong>
-        <progress value={read.size} max={stories.length} aria-label="열어본 기사 수" />
+    {openedInSection > 0 && <aside className={styles.readProgress} aria-label="이 기기의 읽기 기록">
+      <div><span>{openedInSection === sectionStories.length ? `${category ? category + " 기사를" : "이번 편을"} 모두 열어봤어요` : category ? `${category} 기사 이어서` : "읽던 이야기, 이어서"}</span>
+        <strong>{openedInSection} / {sectionStories.length}편 열어봄</strong>
+        <progress value={openedInSection} max={sectionStories.length} aria-label="열어본 기사 수" />
       </div>
       {nextUnread ? <a id="received-continue" href={storyAnchor(nextUnread.id)} onClick={event => rememberOpener(event, nextUnread.id)} className={styles.textAction}>이어서 읽기 <ArrowRight size={17} aria-hidden="true" /></a>
         : <Check size={24} aria-label="모든 기사 열람" />}
@@ -206,7 +214,7 @@ function ReceivedEdition({ briefing, fragment, report }: { briefing: Briefing; f
         </div>
       </div>}
       <ol id="received-story-list" className={styles.storyList}>
-        {stories.map((item, index) => (!category || (item.category.trim() || "기타") === category) && <ReceivedStoryRow key={item.id} story={item} index={index}
+        {stories.map((item, index) => inSection(item) && <ReceivedStoryRow key={item.id} story={item} index={index}
           opened={read.has(item.id)} onOpen={rememberOpener} />)}
       </ol>
     </section>
@@ -230,6 +238,7 @@ function ReceivedStoryRow({ story, index, opened, onOpen }: {
       data-has-photo={lead && !!safeNewsUrl(story.imageUrl)}>
       <span className={styles.rowText}>
         <span className={styles.rowMeta} id={metaId}>
+          <span className={styles.folio} aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
           {story.category}
           {confidence && <span className={styles.confidence}>{confidence}</span>}
           {opened && <span className={styles.readMark}><Check size={12} aria-hidden="true" />열어봄</span>}
@@ -265,8 +274,8 @@ function sourceLabel(story: Story) {
   return `${sources[0].publisher || "원문"}${sources.length > 1 ? ` 외 ${sources.length - 1}개 원문` : ""}`;
 }
 
-function ReceivedStory({ story, dateLabel, date, position, total, publicHref, canReport }: {
-  story: Story; dateLabel: string; date?: string; position: number; total: number; publicHref: string; canReport: boolean;
+function ReceivedStory({ story, dateLabel, date, position, total, scope, publicHref, canReport }: {
+  story: Story; dateLabel: string; date?: string; position: number; total: number; scope: string; publicHref: string; canReport: boolean;
 }) {
   const { keyPoints, explanation, rest, background, impact, watch, cautions } = composeReceivedReading(story);
   const term = relatedGlossaryTerm(story);
@@ -286,7 +295,7 @@ function ReceivedStory({ story, dateLabel, date, position, total, publicHref, ca
   return <article id={`news-${story.id}`} tabIndex={-1} aria-labelledby={`received-headline-${story.id}`} className={styles.story}>
     <div className={styles.articleMeta}>
       <span><strong>{story.category}</strong><time dateTime={date}>{dateLabel}</time>{confidence && <span className={styles.confidence}>{confidence}</span>}</span>
-      <span aria-label={`전체 ${total}건 중 ${position}번째`}>{position} / {total}</span>
+      <span className={styles.folioCount} aria-label={`${scope || "전체"} ${total}건 중 ${position}번째`}>{scope || "전체"} {position} / {total}</span>
     </div>
     <h1 id={`received-headline-${story.id}`}>{story.title}</h1>
     <div className={styles.articleByline}>
@@ -391,11 +400,11 @@ function ReceivedPhoto({ story, className }: { story: Story; className?: string 
   </figure>;
 }
 
-function ArticleNeighbors({ previous, next }: { previous?: Story; next?: Story }) {
+function ArticleNeighbors({ previous, next, scope }: { previous?: Story; next?: Story; scope: string }) {
   return <nav className={styles.neighbors} aria-label="이전·다음 기사">
-    {previous && <a href={storyAnchor(previous.id)}><span><ArrowLeft size={15} aria-hidden="true" /> 이전 기사</span><strong>{previous.title}</strong></a>}
-    {next && <a href={storyAnchor(next.id)}><span>다음 기사 <ArrowRight size={15} aria-hidden="true" /></span><strong>{next.title}</strong></a>}
-    <a className={styles.neighborIndex} href={`#${contentsId}`}><span>뉴스 목록으로 <ArrowRight size={15} aria-hidden="true" /></span></a>
+    {next && <a className={styles.nextHeadline} href={storyAnchor(next.id)}><span>{scope ? `다음 ${scope} 기사` : "다음 기사"} <ArrowRight size={16} aria-hidden="true" /></span><strong>{next.title}</strong></a>}
+    {previous && <a className={styles.previousHeadline} href={storyAnchor(previous.id)}><span><ArrowLeft size={15} aria-hidden="true" /> {scope ? `이전 ${scope} 기사` : "이전 기사"}</span><strong>{previous.title}</strong></a>}
+    <a className={styles.neighborIndex} href={`#${contentsId}`}><span>{scope ? `${scope} 목록으로` : "뉴스 목록으로"} <ArrowRight size={15} aria-hidden="true" /></span></a>
   </nav>;
 }
 

@@ -46,6 +46,26 @@ test("a single subject needs no filter and retains the full edition", async ({ p
   await expect(page.getByRole("combobox", { name: "뉴스 분야" })).toHaveCount(0);
 });
 
+test("a category stays one reading sequence through next, last, return and resume", async ({ page }) => {
+  await loadSections(page, ["문화", "경제", "문화", "경제", "사회", "경제"]);
+  const section = page.getByRole("combobox", { name: "뉴스 분야" });
+  await section.selectOption("경제");
+  const opener = page.locator("#received-story-8101");
+  await opener.press("Enter");
+  await expect(page.getByLabel("경제 3건 중 1번째")).toBeVisible();
+  await page.getByRole("link", { name: "다음 경제 기사", exact: true }).press("Enter");
+  await expect(page).toHaveURL(/#news-8103$/);
+  await expect(page.getByLabel("경제 3건 중 2번째")).toBeVisible();
+  await page.getByRole("link", { name: "뉴스 목록", exact: true }).press("Enter");
+  await expect(opener).toBeFocused();
+  await expect(section).toHaveValue("경제");
+  await page.getByRole("link", { name: "이어서 읽기" }).click();
+  await expect(page).toHaveURL(/#news-8105$/);
+  await expect(page.getByRole("link", { name: /^다음/ })).toHaveCount(0);
+  await page.getByRole("link", { name: "경제 목록으로" }).click();
+  await expect(page.getByText("3 / 3편 열어봄")).toBeVisible();
+});
+
 test("a failed lead photo gives its desktop column back to the headline", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const missing = "https://example.org/missing-edition-photo.jpg";

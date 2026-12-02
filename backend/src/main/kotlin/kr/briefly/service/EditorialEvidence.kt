@@ -43,7 +43,7 @@ internal fun resolveCitedFacts(facts: List<AiFact>, articleCount: Int): List<Cit
 
 private const val amount = """\d+(?:,\d{3})*(?:\.\d+)?"""
 private val numericFigure = Regex(
-    """(?<![A-Za-z\p{N}.,+−-])([+−-]?$amount(?:\s*[조억만천](?:\s*$amount)?)*)\s*(%\s*[pP]|%\s*포인트|퍼센트\s*포인트|%|퍼센트|달러|원|명|가구|건|곳|개|대|표|개월|시간|년)(?![A-Za-z0-9])""",
+    """(?<![A-Za-z\p{N}.,+−-])([+−-]?$amount(?:\s*[조억만천](?:\s*$amount)?)*)(여?)\s*(%\s*[pP]|%\s*포인트|퍼센트\s*포인트|%|퍼센트|달러|원|명|가구|건|곳|개월|개|대|표|시간|년)(?![A-Za-z0-9])""",
 )
 private val amountPart = Regex("""($amount)\s*([조억만천]?)""")
 private val magnitude = mapOf(
@@ -52,12 +52,23 @@ private val magnitude = mapOf(
     "만" to BigDecimal("10000"),
     "천" to BigDecimal("1000"),
 )
-private data class Figure(val value: BigDecimal, val unit: String)
+private enum class AmountQualifier { APPROXIMATE, AT_MOST, AT_LEAST, LESS_THAN, MORE_THAN }
+private val precedingQualifier = Regex("""(?<![\p{L}\p{N}])(최대|최소|적어도|약|대략)[\p{Zs}\t]*$""")
+private val followingQualifier = Regex("""^[\p{Zs}\t]*(이상|이하|미만|초과|가량|안팎|정도|내외)""")
+private fun qualifier(word: String?): AmountQualifier? = when (word) {
+    "최대", "이하" -> AmountQualifier.AT_MOST
+    "최소", "적어도", "이상" -> AmountQualifier.AT_LEAST
+    "미만" -> AmountQualifier.LESS_THAN
+    "초과" -> AmountQualifier.MORE_THAN
+    "약", "대략", "가량", "안팎", "정도", "내외" -> AmountQualifier.APPROXIMATE
+    else -> null
+}
+private data class Figure(val value: BigDecimal, val unit: String, val qualifiers: Set<AmountQualifier>)
 
 private fun figures(text: String): Set<Figure> {
     val normalized = Normalizer.normalize(text, Normalizer.Form.NFKC)
     return numericFigure.findAll(normalized).mapNotNull { match ->
-        val (amountText, rawUnit) = match.destructured
+        val (amountText, approximate, rawUnit) = match.destructured
         val unit = when (val compact = rawUnit.replace(" ", "").lowercase(Locale.ROOT)) {
             "%", "퍼센트" -> "%"
             "%p", "%포인트", "퍼센트포인트" -> "%p"
@@ -70,7 +81,24 @@ private fun figures(text: String): Set<Figure> {
             total + value * (magnitude[part.groupValues[2]] ?: BigDecimal.ONE)
         }
         val signed = if (amountText.startsWith('-') || amountText.startsWith('−')) -absolute else absolute
-        Figure(signed.stripTrailingZeros(), unit)
+        // 100명 이하 and 최대 100명 describe a ceiling, not a confirmed headcount.
+        // Keep both dimensions in phrases like "최대 약 100명"; don't cross sentences.
+        var before = normalized.substring(maxOf(0, match.range.first - 24), match.range.first)
+        var after = normalized.substring(match.range.last + 1, minOf(normalized.length, match.range.last + 25))
+        val qualifiers = buildSet {
+            if (approximate == "여") add(AmountQualifier.APPROXIMATE)
+            while (true) {
+                val word = precedingQualifier.find(before) ?: break
+                qualifier(word.groupValues[1])?.let(::add)
+                before = before.substring(0, word.range.first)
+            }
+            while (true) {
+                val word = followingQualifier.find(after) ?: break
+                qualifier(word.groupValues[1])?.let(::add)
+                after = after.substring(word.range.last + 1)
+            }
+        }
+        Figure(signed.stripTrailingZeros(), unit, qualifiers)
     }.toSet()
 }
 
