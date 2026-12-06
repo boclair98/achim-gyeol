@@ -6,6 +6,7 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronDown, Mai
 import type { Briefing, Story } from "@/lib/briefing";
 import { fragmentStoryId, koreaToday, safeNewsUrl, validEditionDate } from "@/lib/daily-letter";
 import { composeReceivedReading, relatedGlossaryTerm } from "@/lib/received-reading";
+import { editionLeadIndexes, editionLeadSentence } from "@/lib/newsletter/edition-leads.mjs";
 import { readReceivedStorage, receivedApiBase, receivedDeviceHeaders, useReceivedEdition, writeReceivedStorage, type ReceivedEditionResult } from "@/lib/use-received-edition";
 import styles from "./ReceivedBriefing.module.css";
 
@@ -118,6 +119,7 @@ function ReceivedEdition({ briefing, fragment, report }: { briefing: Briefing; f
   const category = categoryCounts.size > 1 && categoryCounts.has(requestedCategory) ? requestedCategory : "";
   const inSection = (item: Story) => !category || (item.category.trim() || "기타") === category;
   const sectionStories = category ? stories.filter(inSection) : stories;
+  const editionLeads = editionLeadIndexes(stories);
   const readRef = useRef(read);
   const [font, setFont] = useState<FontSize>(() => {
     const saved = readReceivedStorage(fontKey);
@@ -234,20 +236,21 @@ function ReceivedEdition({ briefing, fragment, report }: { briefing: Briefing; f
       </div>}
       <ol id="received-story-list" className={styles.storyList}>
         {stories.map((item, index) => inSection(item) && <ReceivedStoryRow key={item.id} story={item} index={index}
+          showTeaser={category ? item === sectionStories[0] : editionLeads.has(index)}
           opened={read.has(item.id)} onOpen={rememberOpener} />)}
       </ol>
     </section>
   </>;
 }
 
-function ReceivedStoryRow({ story, index, opened, onOpen }: {
-  story: Story; index: number; opened: boolean; onOpen: (event: MouseEvent<HTMLAnchorElement>, id: number) => void;
+function ReceivedStoryRow({ story, index, showTeaser, opened, onOpen }: {
+  story: Story; index: number; showTeaser: boolean; opened: boolean; onOpen: (event: MouseEvent<HTMLAnchorElement>, id: number) => void;
 }) {
   const confidence = confirmationLabel(story);
   const lead = index === 0;
   const metaId = `received-meta-${story.id}`;
   const titleId = `received-title-${story.id}`;
-  const teaser = lead ? storyTeaser(story) : undefined;
+  const teaser = showTeaser ? storyTeaser(story) : undefined;
   const sources = story.sources.filter(source => safeNewsUrl(source.url));
   const teaserId = `received-teaser-${story.id}`;
   return <li className={lead ? styles.leadItem : undefined}>
@@ -263,7 +266,7 @@ function ReceivedStoryRow({ story, index, opened, onOpen }: {
           {opened && <span className={styles.readMark}><Check size={12} aria-hidden="true" />열어봄</span>}
         </span>
         <strong id={titleId}>{story.title}</strong>
-        {teaser && <span className={styles.teaser} id={teaserId}>{teaser}</span>}
+        {teaser && <span className={styles.teaser} id={teaserId} data-edition-lead-note>{teaser}</span>}
         <span className={styles.rowFooter}>
           {sources.length > 0 && <span className={styles.rowSources}>{sourceLabel(story)}</span>}
           <span className={styles.rowAction}>기사 읽기 <ArrowRight size={17} aria-hidden="true" /></span>
@@ -276,8 +279,8 @@ function ReceivedStoryRow({ story, index, opened, onOpen }: {
 
 function storyTeaser(story: Story) {
   const reading = composeReceivedReading(story);
-  return [...reading.keyPoints, ...reading.explanation]
-    .find(sentence => sentence.length <= 130 && !/^(복수의|여러) 기사에서.+확인된다[.!]?$/u.test(sentence));
+  return [...reading.keyPoints, ...reading.explanation, ...reading.rest, ...reading.background, ...reading.impact]
+    .map(sentence => editionLeadSentence(story.title, sentence)).find(Boolean);
 }
 
 function confirmationLabel(story: Story) {

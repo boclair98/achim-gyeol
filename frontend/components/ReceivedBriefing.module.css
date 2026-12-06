@@ -157,7 +157,7 @@
 .rowSources { min-width: 0; color: var(--muted); font-size: 13px; font-weight: 400; line-height: 1.65; }
 .rowAction { display: inline-flex; align-items: center; justify-content: end; gap: 7px; min-height: 44px; margin-left: auto; color: var(--action); font-size: 15px; font-weight: 600; }
 .rowAction svg { flex: none; }
-.teaser { display: block; color: var(--muted); font-size: 17px; line-height: 1.65; font-weight: 400; }
+.teaser { display: block; max-width: 60ch; color: var(--muted); font-size: 16px; line-height: 1.65; font-weight: 400; }
 .storyList > .leadItem { margin: 0; border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; background: transparent; }
 .leadItem .row { padding: 24px 0; }
 .leadItem .rowText { gap: 12px; }

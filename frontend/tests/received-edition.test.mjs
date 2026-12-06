@@ -145,6 +145,29 @@ test("email links to every headline including articles beyond 15 with the editio
   assert.doesNotMatch(mail.html, /<script|<img|<iframe|@font-face/i);
 });
 
+test("mail includes concrete first-in-topic details in both formats without repeating titles", () => {
+  const sample = edition(8);
+  const topics = ["정책", "정책", "테크", "문화", "생활", "국제", "스포츠", "사회"];
+  sample.stories.forEach((story, i) => {
+    story.category = topics[i];
+    story.oneLineSummary = i === 0 ? story.title : `다른 사실 ${i}번 & 근거가 있어요.`;
+  });
+  sample.stories[3].verificationStatus = "CONFLICTING";
+  sample.stories[0].title = "원·달러 환율 12.1원 올라 1,359.4원";
+  sample.stories[0].oneLineSummary = "원·달러 환율이 12.1원 올라 1,359.4원을 기록했다.";
+  const mail = renderReceivedMail(sample, origin);
+  for (const i of [2, 4, 5]) {
+    assert.ok(mail.html.includes(`다른 사실 ${i}번 &amp; 근거가 있어요.`));
+    assert.ok(mail.text.includes(`다른 사실 ${i}번 & 근거가 있어요.`));
+  }
+  for (const i of [0, 1, 3, 6, 7]) assert.doesNotMatch(mail.text, new RegExp(`다른 사실 ${i}번`));
+  assert.match(mail.html, /문화 · 출처 내용 다름/);
+  assert.match(mail.text, /문화 · 출처 내용 다름/);
+  assert.doesNotMatch(mail.text, /환율이 12\.1원 올라/);
+  assert.equal(mail.text.split(sample.stories[0].title).length, 2);
+  assert.equal(mail.storyCount, 8);
+});
+
 test("mail content and links are escaped, validated and usable under a base path", () => {
   const sample = edition(1);
   sample.stories[0].title = '<script>alert("x")</script>';
@@ -166,7 +189,7 @@ test("a message that would be clipped retains the complete web edition without a
   assert.ok(Buffer.byteLength(mail.html) < 88 * 1024);
   assert.ok(mail.html.includes(`href="${delivery}"`));
   assert.match(mail.html, /뉴스 29건/);
-  assert.match(mail.text, /전체 제목과 요약/);
+  assert.match(mail.text, /전체 기사는 아래 링크/);
 });
 
 test("downloadable mail preview has both matching MIME bodies and no recipient", () => {

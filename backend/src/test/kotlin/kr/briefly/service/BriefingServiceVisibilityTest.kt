@@ -64,6 +64,31 @@ class BriefingServiceVisibilityTest {
     }
 
     @Test
+    fun `근거가 없어 생략한 설명은 날짜별 응답에서 되채우지 않고 과거 필드 누락은 호환한다`() {
+        val date = LocalDate.of(2026, 11, 6)
+        val issue = edition(date, EditorialState.AUTO_APPROVED, 21)
+        val omitted = issue.stories.single().apply {
+            backgroundContext = ""
+            plainExplanation = ""
+        }
+        val legacy = story(Category.TECH, 211).apply {
+            backgroundContext = null
+            plainExplanation = null
+            oneLineSummary = "기존 기사에 저장된 핵심이다."
+        }
+        issue.addStory(legacy)
+        `when`(editionRepository.findByBriefingDate(date)).thenReturn(issue)
+
+        val stories = service.byDate(date).stories.associateBy { it.id }
+
+        assertThat(stories.getValue(omitted.id!!).backgroundContext).isEmpty()
+        assertThat(stories.getValue(omitted.id!!).plainExplanation).isEmpty()
+        assertThat(stories.getValue(omitted.id!!).summary).isEqualTo(omitted.summary)
+        assertThat(stories.getValue(legacy.id!!).backgroundContext).isEqualTo(legacy.oneLineSummary)
+        assertThat(stories.getValue(legacy.id!!).plainExplanation).isEqualTo(legacy.summary)
+    }
+
+    @Test
     fun `15건을 넘는 발행본도 모두 공개하고 정정은 한 번에 조회한다`() {
         val date = LocalDate.of(2026, 11, 6)
         val expanded = edition(date, EditorialState.AUTO_APPROVED, 21)

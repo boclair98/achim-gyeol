@@ -189,7 +189,7 @@ class OfficialRssNewsClient(
     private val cache = ConcurrentHashMap<LocalDate, List<Pair<OfficialFeed, CollectedArticle>>>()
     private val feeds = listOf(
         OfficialFeed("한국은행", "https://www.bok.or.kr/portal/bbs/B0000552/news.rss?menuNo=200690", setOf("economy", "finance")),
-        OfficialFeed("금융위원회", "https://www.fsc.go.kr/about/fsc_bbs_rss/?fid=0111", setOf("policy", "economy", "finance")),
+        OfficialFeed("금융위원회", "https://www.fsc.go.kr/about/fsc_bbs_rss/?fid=0111", setOf("economy", "finance")),
         OfficialFeed("질병관리청", "https://www.kdca.go.kr/bbs/kdca/41/rssList.do?row=50", setOf("society", "life")),
         OfficialFeed("행정안전부", "https://www.mois.go.kr/gpms/view/jsp/rss/rss.jsp?ctxCd=1012", setOf("policy", "society", "life")),
         OfficialFeed("보건복지부", "https://www.mohw.go.kr/rss/board.es?mid=a10503000000&bid=0027", setOf("policy", "society", "life")),
@@ -254,7 +254,11 @@ class OfficialRssNewsClient(
     }.getOrDefault(emptyList())
 
     private fun profileFor(query: String): String? = when {
-        listOf("금융", "금융위원회", "금융감독원", "한국은행", "은행", "대출", "가계부채", "증시", "환율", "보험", "연금")
+        listOf("응급", "공공병원", "인권", "산업재해", "장애인", "돌봄", "지역소멸", "소방")
+            .any(query::contains) -> "society"
+        listOf("대피", "경보", "단수", "피해구제", "예방접종", "대중교통")
+            .any(query::contains) -> "life"
+        listOf("금융", "한국은행", "은행", "대출", "가계부채", "증시", "환율")
             .any(query::contains) -> "finance"
         listOf("금리", "물가", "환율", "증시", "금융", "부동산", "가계대출", "기업", "실적", "수출", "고용", "소비")
             .any(query::contains) -> "economy"

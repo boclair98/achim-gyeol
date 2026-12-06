@@ -1,5 +1,6 @@
 package kr.briefly.integration
 
+import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 
@@ -22,6 +23,36 @@ class KoreanBriefingValidationTest {
 
         requireKoreanBriefing(summary)
         requireBriefingContentShape(summary)
+    }
+
+    @Test
+    fun `선택 설명이 없어도 확인된 핵심은 남고 실제로 적은 설명은 한국어 검증을 받는다`() {
+        val thin = validSummary().copy(backgroundContext = "", plainExplanation = "", whyItMatters = "", whatToWatch = "")
+        requireKoreanBriefing(thin)
+        requireBriefingContentShape(thin)
+        assertThatThrownBy { requireKoreanBriefing(thin.copy(backgroundContext = "Applications open next year.")) }
+            .isInstanceOf(IllegalArgumentException::class.java)
+        assertThatThrownBy { requireKoreanBriefing(thin.copy(summary = "")) }
+            .isInstanceOf(IllegalArgumentException::class.java)
+    }
+
+    @Test
+    fun `선택 영역의 완전한 중복만 생략하고 수치 조건 인용 불확실성은 보존한다`() {
+        val result = "시청은 시범 노선을 3.5km로 늘렸다."
+        val scope = "이번 변경은 야간 노선에만 적용된다."
+        val original = validSummary().copy(
+            oneLineSummary = "시범 구간이 야간에 늘어난다.", summary = "$result $scope",
+            backgroundContext = "$scope   $result", plainExplanation = result,
+            whyItMatters = "$scope 주간 운행 구간은 1.5km로 유지된다.",
+            whatToWatch = "주간 구간을 3.5km로 늘릴지는 아직 정해지지 않았다.",
+            uncertainty = "운영 종료일은 발표되지 않았다.",
+        )
+
+        val edited = original.withoutRepeatedOptionalDetails()
+
+        assertThat(edited).isEqualTo(original.copy(backgroundContext = "", plainExplanation = ""))
+        requireKoreanBriefing(edited)
+        requireBriefingContentShape(edited)
     }
 
     @Test

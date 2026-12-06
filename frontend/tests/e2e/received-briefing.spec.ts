@@ -60,6 +60,22 @@ test("received news shares the homepage type and green-neutral brand system", as
   await expect(page.getByRole("heading", { name: "핵심 내용" })).toHaveCSS("color", "rgb(11, 61, 46)");
 });
 
+test("received issue gives context at each first field without reordering the list", async ({ page }) => {
+  const sample = edition(7);
+  const categories = ["정책", "정책", "테크", "생활", "문화", "국제", "스포츠"];
+  sample.stories.forEach((story, i) => {
+    story.category = categories[i];
+    story.oneLineSummary = `분야별 새 소식 ${i}번의 범위가 달라졌어요.`;
+  });
+  await mockEdition(page, sample);
+  await page.goto(recipient);
+  await expect(page.locator("[data-received-story]")).toHaveCount(7);
+  await expect(page.locator("[data-edition-lead-note]")).toHaveText([0, 2, 3, 4, 5].map(i => sample.stories[i].oneLineSummary));
+  await expect(page.locator("#received-story-706")).toBeVisible();
+  await page.getByRole("combobox", { name: "뉴스 분야" }).selectOption("스포츠");
+  await expect(page.locator("[data-edition-lead-note]")).toHaveText(sample.stories[6].oneLineSummary);
+});
+
 test("all titles stay in the received edition and keyboard open/return preserves position", async ({ page }) => {
   let requests = 0;
   await page.route(`**/api/briefings/${date}`, route => { requests++; return route.fulfill({ json: edition() }); });

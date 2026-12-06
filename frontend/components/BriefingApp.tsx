@@ -258,7 +258,7 @@ function StoryRow({ story, index, personalized = false, onNotice }: { story: Sto
                   const sourceNumbers = claim.sources.map((source) => story.sources.findIndex((item) => item.url === source.url) + 1).filter((number) => number > 0);
                   return <li key={`${claim.statement}-${claimIndex}`}>{claim.statement}{sourceNumbers.length > 0 && <small> [{sourceNumbers.join("·")}]</small>}</li>;
                 })}</ul> : <p className="summary">{story.summary}</p>}</div>
-                <div className="why"><strong>알아야 할 것</strong><span>{story.whyItMatters}</span></div>
+                {story.whyItMatters && <div className="why"><strong>알아야 할 것</strong><span>{story.whyItMatters}</span></div>}
                 {story.uncertainty && <div className="story-uncertainty"><strong>더 지켜볼 내용</strong><span>{story.uncertainty}</span></div>}
               </div>
             </details>

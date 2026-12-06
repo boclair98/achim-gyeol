@@ -153,9 +153,11 @@ class BriefingService(
                     story.uncertainty, claims.isNotEmpty(), claims, sources,
                     correctionsByStory[storyId].orEmpty(),
                     viewerInterest = signals[storyId]?.type?.toStoryInterest(),
-                    backgroundContext = story.backgroundContext?.takeIf(String::isNotBlank)
+                    // Null is a legacy edition without these fields; an explicit
+                    // empty value means the sources offered no separate detail.
+                    backgroundContext = story.backgroundContext
                         ?: story.oneLineSummary?.takeIf(String::isNotBlank) ?: firstSentence(story.summary),
-                    plainExplanation = story.plainExplanation?.takeIf(String::isNotBlank) ?: story.summary,
+                    plainExplanation = story.plainExplanation ?: story.summary,
                     imageUrl = story.imageUrl?.takeIf(String::isNotBlank),
                     imagePublisher = story.imagePublisher?.takeIf(String::isNotBlank),
                     sourceCount = sources.distinctBy { newsSourceFamily(it.url) }.size,
