@@ -30,15 +30,13 @@ class GenerationRecoveryTest {
     @Test
     fun `빈 공지의 기존 발송 결과를 보존하며 일반 작업으로 기사를 복구한다`() {
         published(0)
-        val delivery = PushDeliverySummary("NO_DUE_SUBSCRIPTIONS", 0, 0, 0, 0, "")
-        `when`(push.deliverDueBriefings()).thenReturn(delivery)
         `when`(jobs.start(today, false)).thenReturn(GenerationJobSnapshot(GenerationJobState.RUNNING, today))
         val reply = controller.runMorning("local-test")
         assertThat(reply.generationStarted).isTrue()
-        assertThat(reply.delivery).isEqualTo(delivery)
+        assertThat(reply.delivery).isNull()
         assertThat(reply.generationJob.state).isEqualTo(GenerationJobState.RUNNING)
         verify(jobs).start(today, false)
-        verify(push).deliverDueBriefings()
+        verifyNoInteractions(push)
     }
 
     @Test

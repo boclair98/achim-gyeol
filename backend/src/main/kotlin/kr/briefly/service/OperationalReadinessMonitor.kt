@@ -31,7 +31,7 @@ class OperationalReadinessMonitor(
         val coverage = coveragePolicy.evaluate(edition?.stories.orEmpty())
         val publishableState = (edition?.editorialState ?: EditorialState.AUTO_APPROVED) in setOf(EditorialState.AUTO_APPROVED, EditorialState.APPROVED, EditorialState.PUBLISHED)
         val ready = edition?.pipelineGenerated == true && publishableState
-        val deliverable = ready && coverage.ready
+        val deliverable = ready && coverage.ready && coverage.storyCount > 0
         val action = if (deliverable) "READINESS_CONFIRMED" else "READINESS_ALERT"
         if (!auditRepository.existsByActionAndCreatedAtAfter(action, OffsetDateTime.now(zone).toLocalDate().atStartOfDay(zone).toOffsetDateTime())) {
             auditRepository.save(EditorialAuditLog(action, "EDITION", edition?.id, "SYSTEM", "date=$today; stories=${coverage.storyCount}; categories=${coverage.categoryCount}; reasons=${coverage.reasons.joinToString()}"))
@@ -50,7 +50,7 @@ class OperationalReadinessMonitor(
         val coverage = coveragePolicy.evaluate(edition?.stories.orEmpty())
         val publishableState = (edition?.editorialState ?: EditorialState.AUTO_APPROVED) in setOf(EditorialState.AUTO_APPROVED, EditorialState.APPROVED, EditorialState.PUBLISHED)
         val ready = edition?.pipelineGenerated == true && publishableState
-        val deliverable = ready && coverage.ready
+        val deliverable = ready && coverage.ready && coverage.storyCount > 0
         val action = if (deliverable) "DELIVERY_READY" else "DELIVERY_BLOCKED"
         if (!auditRepository.existsByActionAndCreatedAtAfter(action, OffsetDateTime.now(zone).toLocalDate().atStartOfDay(zone).toOffsetDateTime())) {
             auditRepository.save(EditorialAuditLog(action, "EDITION", edition?.id, "SYSTEM", "activeSubscriptions=$active; date=$today; stories=${coverage.storyCount}; categories=${coverage.categoryCount}; reasons=${coverage.reasons.joinToString()}"))

@@ -31,7 +31,7 @@ data class WelcomePreviewRequest(val expectedNewSubscriptions: Int, val expected
 data class ForceRegenerationRequest(val expectedBriefingDate: LocalDate)
 data class ForceDispatchRequest(val expectedBriefingDate: LocalDate, val expectedActiveSubscriptions: Int)
 
-// A delay notice can be published and delivered; it doesn't satisfy a request to generate articles.
+// A delay notice is readable on the web but does not consume the morning push.
 private fun BriefingBuildStatus?.hasPublishedStories() = this != null && productionReady && stories > 0
 
 @RestController
@@ -146,9 +146,10 @@ class GenerationController(
         adminAuthorizer.authorize(suppliedToken)
         val today = LocalDate.now(ZoneId.of("Asia/Seoul"))
         val current = briefingService.buildStatus(today)
-        val delivery = if (current?.productionReady == true) webPushService.deliverDueBriefings() else null
-        if (current.hasPublishedStories()) return MorningRunResult(false, generationJob.status(), delivery)
-        return MorningRunResult(true, generationJob.start(today), delivery)
+        if (current.hasPublishedStories()) {
+            return MorningRunResult(false, generationJob.status(), webPushService.deliverDueBriefings())
+        }
+        return MorningRunResult(true, generationJob.start(today), null)
     }
 
     @GetMapping("/status")

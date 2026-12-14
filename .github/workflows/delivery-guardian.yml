@@ -2,121 +2,62 @@ name: 07:30 delivery guardian
 
 on:
   schedule:
-    # Redundant off-peak starts from 03:37 to 06:07 KST. A newer start
-    # replaces the older guardian and keeps the sleeping backend awake until
-    # the exact 07:30 dispatch. Multiple starts are safe because recovery is
-    # persisted and deduplicated per edition and device.
-    # UTC Sunday–Thursday corresponds to KST Monday–Friday mornings.
-    - cron: "37 18 * * 0-4"
-    - cron: "7 19 * * 0-4"
-    - cron: "37 19 * * 0-4"
-    - cron: "7 20 * * 0-4"
-    - cron: "37 20 * * 0-4"
+    # Each schedule may be delayed for hours. Stagger independent starts;
+    # only the actual weekday KST window below can touch production.
+    - cron: "37 1 * * *"
+    - cron: "17 3 * * *"
+    - cron: "37 5 * * *"
+    - cron: "17 7 * * *"
+    - cron: "37 9 * * *"
+    - cron: "17 11 * * *"
+    - cron: "37 13 * * *"
+    - cron: "17 15 * * *"
+    - cron: "37 17 * * *"
+    - cron: "43 19 * * *"
+    - cron: "37 21 * * *"
+    - cron: "17 23 * * *"
     - cron: "7 21 * * 0-4"
+    - cron: "3 22 * * 0-4"
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: morning-delivery-guardian
-  cancel-in-progress: true
-
 jobs:
   calendar:
+    if: github.repository == 'boclair98/achim-gyeol' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       allowed: ${{ steps.calendar.outputs.allowed }}
     steps:
       - id: calendar
+        env:
+          TZ: Asia/Seoul
         run: |
-          if [[ "$(TZ=Asia/Seoul date +%u)" -le 5 ]]; then
+          read -r weekday time <<< "$(date '+%u %H:%M')"
+          if [[ "$weekday" -le 5 && ! "$time" < "04:30" && "$time" < "13:30" ]]; then
             echo "allowed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "allowed=false" >> "$GITHUB_OUTPUT"
           fi
   guard:
     needs: calendar
     if: needs.calendar.outputs.allowed == 'true'
+    concurrency:
+      group: morning-delivery-guardian
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    timeout-minutes: 240
     steps:
-      - name: Keep backend awake until 07:30 KST
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          target="$(TZ=Asia/Seoul date -d "$(TZ=Asia/Seoul date +%F) 07:30:00" +%s)"
-          stale_cutoff="$(TZ=Asia/Seoul date -d "$(TZ=Asia/Seoul date +%F) 13:30:00" +%s)"
-          now="$(date +%s)"
-          if (( now >= stale_cutoff )); then
-            echo "Guardian started outside the recovery window; persisted delivery status will be checked."
-            exit 0
-          fi
-          while (( now < target )); do
-            curl --fail --silent --show-error --max-time 45 \
-              --retry 3 --retry-all-errors \
-              "https://morningnews.coders.kr/api/push/public-key" >/dev/null || true
-            remaining=$((target - now))
-            if (( remaining > 45 )); then sleep 45; else sleep "$remaining"; fi
-            now="$(date +%s)"
-          done
-
-      - name: Dispatch and recover only missed devices
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare the edition and reconcile provider receipts
         id: delivery
-        shell: bash
         env:
           ADMIN_TOKEN: ${{ secrets.BRIEFING_ADMIN_TOKEN }}
-        run: |
-          set -Eeuo pipefail
-          test -n "$ADMIN_TOKEN"
-          briefing_date="$(TZ=Asia/Seoul date +%F)"
-
-          time="$(TZ=Asia/Seoul date +%H:%M)"
-          endpoint=""
-          if [[ "$time" < "08:00" && ! "$time" < "07:30" ]]; then endpoint="dispatch"; fi
-          if [[ "$time" < "13:30" && ! "$time" < "08:00" ]]; then endpoint="catch-up"; fi
-          if [[ -n "$endpoint" ]]; then
-            curl --fail --silent --show-error --max-time 180 \
-              -X POST "https://morningnews.coders.kr/api/admin/briefings/$endpoint" \
-              -H "X-Briefing-Admin-Token: $ADMIN_TOKEN" >/dev/null || true
-          fi
-          snapshot="$(curl --fail --silent --show-error --retry 2 --max-time 45 \
-            "https://morningnews.coders.kr/api/admin/briefings/delivery-status" \
-            -H "X-Briefing-Admin-Token: $ADMIN_TOKEN")"
-          jq -e --arg date "$briefing_date" '.date == $date and (.targetDevices | type == "number")' <<< "$snapshot" >/dev/null
-          active="$(jq -r '.targetDevices' <<< "$snapshot")"
-          total_delivered="$(jq -r '.providerAccepted' <<< "$snapshot")"
-          failed="$(jq -r '.failed' <<< "$snapshot")"
-          due="$(jq -r '.pending' <<< "$snapshot")"
-          ready="$(jq -r '.newsReady' <<< "$snapshot")"
-          status="DISPATCH_CONFIRMED"
-          if [[ "$ready" != "true" ]]; then status="NEWS_NOT_READY";
-          elif (( failed + due > 0 )); then status="UNDELIVERED_REMAIN";
-          elif (( active == 0 )); then status="NO_TARGETS"; fi
-          echo "date=$briefing_date" >> "$GITHUB_OUTPUT"
-          echo "active=$active" >> "$GITHUB_OUTPUT"
-          echo "due=$due" >> "$GITHUB_OUTPUT"
-          echo "delivered=$total_delivered" >> "$GITHUB_OUTPUT"
-          echo "failed=$failed" >> "$GITHUB_OUTPUT"
-          echo "status=$status" >> "$GITHUB_OUTPUT"
-          {
-            echo "### 07:30 보호 발송"
-            echo ""
-            echo "- 기준일: ${briefing_date}"
-            echo "- 뉴스 준비: ${ready}"
-            echo "- 첫 준비 시각: $(jq -r '.firstNewsReadyAt // "기록 없음"' <<< "$snapshot")"
-            echo "- 마지막 뉴스 갱신: $(jq -r '.newsUpdatedAt // "없음"' <<< "$snapshot")"
-            echo "- 첫 푸시 접수: $(jq -r '.firstAcceptedAt // "없음"' <<< "$snapshot")"
-            echo "- 발송 대상: ${active}대"
-            echo "- 푸시 제공자 접수: ${total_delivered}대"
-            echo "- 미시도·대기: ${due}대"
-            echo "- 최종 실패: ${failed}대"
-            echo "- 복구 상태: ${status}"
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$ready" != "true" ]] || (( failed + due > 0 )); then exit 1; fi
+        run: node scripts/delivery-guardian.mjs
 
       - name: Report guardian result on Telegram
-        if: always()
+        if: always() && (failure() || steps.delivery.outputs.report == 'true')
         shell: bash
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}

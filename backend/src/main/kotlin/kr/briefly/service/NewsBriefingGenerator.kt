@@ -20,12 +20,15 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.ApplicationArguments
 import org.springframework.boot.ApplicationRunner
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.boot.context.event.ApplicationReadyEvent
+import org.springframework.context.event.EventListener
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.net.URI
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.util.concurrent.Callable
@@ -485,6 +488,7 @@ class NewsBriefingGenerator(
     @Transactional
     fun persistUnavailableEdition(briefingDate: LocalDate, failure: String?) {
         val existing = editionRepository.findByBriefingDate(briefingDate)
+        if (existing?.editorialState in setOf(EditorialState.HELD, EditorialState.REVIEW)) return
         if (existing?.pipelineGenerated == true && existing.stories.isNotEmpty()) return
         val coverageDate = briefingDate.minusDays(1)
         val edition = existing ?: BriefingEdition(briefingDate = briefingDate, lead = "")
@@ -770,8 +774,27 @@ internal fun newsSourceFamily(url: String): String = runCatching {
 
 @Component
 @ConditionalOnProperty(name = ["app.pipeline.enabled"], havingValue = "true")
-class NewsGenerationScheduler(private val generationJob: MorningGenerationJob) {
+class NewsGenerationScheduler(
+    private val generationJob: MorningGenerationJob,
+    private val briefingService: BriefingService,
+) {
     private val log = LoggerFactory.getLogger(javaClass)
+
+    // A sleeping container misses cron ticks. Only replace a missing run, never
+    // an existing edition (including a hold or a failed generation notice).
+    @EventListener(ApplicationReadyEvent::class)
+    fun resumeAfterColdStart() {
+        val now = OffsetDateTime.now(ZoneId.of("Asia/Seoul"))
+        runCatching { resumeMissingEdition(now.toLocalDate(), now.toLocalTime()) }
+            .onFailure { log.warn("Cold-start edition check failed; guardian will recheck", it) }
+    }
+
+    internal fun resumeMissingEdition(date: LocalDate, time: LocalTime) {
+        if (!isBriefingWeekday(date) || time < fixedFinalizationTime || time >= automaticRecoveryEnd.minusMinutes(30)) return
+        if (briefingService.buildStatus(date) == null) {
+            submit(date, force = false, phase = "cold-start recovery")
+        }
+    }
 
     /**
      * 기사 공급원은 새벽 동안 매시 다시 확인한다. 각 라운드는 같은 날짜의

@@ -64,7 +64,7 @@ class WebPushServiceTest {
         assertThat(deliveryIsDue(LocalTime.of(7, 29), scheduled)).isFalse()
         assertThat(deliveryIsDue(LocalTime.of(7, 30), scheduled)).isTrue()
         assertThat(deliveryIsDue(LocalTime.of(7, 48), scheduled)).isTrue()
-        assertThat(deliveryIsDue(LocalTime.of(8, 0), scheduled)).isTrue()
+        assertThat(deliveryIsDue(LocalTime.of(8, 0), scheduled)).isFalse()
         assertThat(deliveryIsDue(LocalTime.of(8, 1), scheduled)).isFalse()
     }
 

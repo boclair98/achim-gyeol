@@ -185,7 +185,7 @@ private fun decodeBase64Url(value: String): ByteArray {
 }
 
 internal fun deliveryIsDue(current: LocalTime, scheduled: LocalTime = fixedDeliveryTime): Boolean =
-    !current.isBefore(scheduled) && !current.isAfter(lastDeliveryTime)
+    current >= scheduled && current < lastDeliveryTime
 
 internal fun deliveryFallbackIsRequired(briefingDate: LocalDate?, today: LocalDate, current: LocalTime): Boolean =
     isBriefingWeekday(today) && briefingDate != today && deliveryIsDue(current)
@@ -382,7 +382,8 @@ class WebPushService(
             logger.info("Push delivery skipped: briefing is not available")
             return PushDeliverySummary("BRIEFING_UNAVAILABLE", repository.findAllByActiveTrue().size, 0, 0, 0, "발송할 브리핑이 없습니다.")
         }
-        if (briefing.briefingDate != today || !briefing.productionReady) {
+        // A web delay notice must not consume the only push for this date.
+        if (briefing.briefingDate != today || !briefing.productionReady || briefing.stories.isEmpty()) {
             logger.info("Push delivery skipped: today's pipeline-generated briefing is not ready")
             return PushDeliverySummary("BRIEFING_NOT_READY", repository.findAllByActiveTrue().size, 0, 0, 0, "오늘의 실제 브리핑이 아직 준비되지 않았습니다.")
         }
@@ -402,13 +403,12 @@ class WebPushService(
             // 직전 시간대에 완료된 검증본을 보내고, 늦은 최종화는 웹 화면에 반영한다.
             logger.error("Final morning briefing pass missed the cutoff; sending the latest completed edition on time")
         }
-        val subscriptions = repository.findAllByActiveTrue()
+        val targetTime = today.atTime(fixedDeliveryTime).atZone(ZoneId.of("Asia/Seoul")).toOffsetDateTime()
+        val subscriptions = repository.findAllByActiveTrue().filter { !it.createdAt.isAfter(targetTime) }
         val attemptsBySubscription = deliveryAttemptRepository.findAllByEditionId(briefing.id).associateBy { it.subscriptionId }
-        val lead = briefing.stories.firstOrNull()
-        val body = lead?.let { "${it.category} 1순위 · ${it.oneLineSummary.take(82)}" }
-            ?: "오늘은 자동 검증을 통과한 뉴스 카드가 아직 없습니다. 수집과 검증을 계속 진행하고 있어요."
-        val title = if (briefing.stories.isEmpty()) "아침결 · 오늘 브리핑 안내"
-        else "아침결 · 어제 핵심 ${briefing.stories.size}건 · 약 ${briefing.readMinutes}분"
+        val lead = briefing.stories.first()
+        val body = "${lead.category} 1순위 · ${lead.oneLineSummary.take(82)}"
+        val title = "아침결 · 어제 핵심 ${briefing.stories.size}건 · 약 ${briefing.readMinutes}분"
         val outcomes = fanOut(subscriptions) delivery@{ subscription ->
             val zone = runCatching { ZoneId.of(subscription.timezone) }.getOrDefault(ZoneId.of("Asia/Seoul"))
             val now = OffsetDateTime.now(zone)

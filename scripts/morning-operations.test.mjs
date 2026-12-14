@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
+import { guard, windowFor } from './delivery-guardian.mjs';
 
 const workflow = (await readFile(new URL('../.github/workflows/morning-briefing.yml', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
 const guardian = (await readFile(new URL('../.github/workflows/delivery-guardian.yml', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
@@ -49,13 +50,83 @@ test('scheduled delivery remains weekday-only at 07:30 and manual preview is not
 });
 
 test('guardian separates on-time dispatch from missed-only recovery and reads persistent status', () => {
-  assert.match(guardian, /07:30:00/);
-  assert.match(guardian, /13:30:00/);
-  assert.match(guardian, /endpoint="catch-up"/);
-  assert.match(guardian, /briefings\/delivery-status/);
-  assert.match(guardian, /\.providerAccepted/);
-  assert.match(guardian, /\.pending/);
+  assert.match(guardian, /node scripts\/delivery-guardian.mjs/);
+  assert.match(guardian, /cancel-in-progress: false/);
+  assert.match(guardian, /github.ref == 'refs\/heads\/main'/);
   assert.doesNotMatch(guardian, /dispatch-all|test-push/);
+});
+
+const at = (time, day = '2026-12-14') => Date.parse(day + 'T' + time + '+09:00');
+const pending = { date: '2026-12-14', newsReady: true, targetDevices: 10, providerAccepted: 3, failed: 1, pending: 6 };
+const done = { ...pending, providerAccepted: 10, failed: 0, pending: 0 };
+
+async function simulate(start, handler) {
+  let clock = start;
+  const calls = [];
+  const result = await guard({
+    now: () => clock,
+    wait: async ms => { assert.ok(ms >= 0); clock += ms; },
+    call: async name => {
+      calls.push({ name, time: clock });
+      assert.ok(calls.length < 400);
+      return handler(name, clock, ms => { clock += ms; });
+    },
+  });
+  return { ...result, writes: calls.filter(c => !c.name.endsWith('status')), calls };
+}
+
+test('weekend, night and a run delayed to 14:32 never touch production', async () => {
+  for (const t of [at('07:30', '2026-12-12'), at('07:30', '2026-12-13'), at('04:29'), at('13:30'), at('14:32')]) {
+    assert.equal(windowFor(t).allowed, false);
+    assert.deepEqual((await simulate(t)).calls, []);
+  }
+});
+
+test('missing edition is prepared once; only pending devices are requested at 07:30', async () => {
+  let sent = false;
+  const run = await simulate(at('04:30'), (name, t) => {
+    if (name === 'status') return { stories: 0, productionReady: false, generationJob: { state: 'IDLE' } };
+    if (name === 'dispatch') sent = true;
+    return sent ? done : { ...pending, newsReady: t >= at('06:13') };
+  });
+  assert.equal(run.status, 'PROVIDER_ACCEPTED');
+  assert.deepEqual(run.writes.map(c => c.name), ['generate', 'dispatch']);
+  assert.ok(run.writes[0].time >= at('06:02'));
+  assert.equal(run.writes[1].time, at('07:30'));
+});
+
+test('lost response after provider acceptance is reconciled, never repeated', async () => {
+  for (const [time, expected] of [['07:30','dispatch'], ['08:00','catch-up'], ['13:29','catch-up']]) {
+    let accepted = false;
+    const run = await simulate(at(time), name => {
+      if (name === 'delivery-status') return accepted ? done : pending;
+      accepted = true;
+      throw new Error('response lost');
+    });
+    assert.equal(run.status, 'PROVIDER_ACCEPTED');
+    assert.deepEqual(run.writes.map(c => c.name), [expected]);
+  }
+});
+
+test('no duplicate or early push, and slow reads cannot cross the cutoff', async () => {
+  assert.deepEqual((await simulate(at('07:29'), () => done)).writes, []);
+  const crossing = await simulate(at('13:29:58'), (_, t, advance) => { advance(3000); return pending; });
+  assert.deepEqual(crossing.writes, []);
+  assert.equal(crossing.status, 'UNDELIVERED_REMAIN');
+  for (const bad of [{ date: '2026-12-13' }, { pending: 0 }, { failed: null }]) {
+    const run = await simulate(at('07:45'), () => ({ ...pending, ...bad }));
+    assert.deepEqual(run.writes, []);
+    assert.equal(run.status, 'STATUS_UNAVAILABLE');
+  }
+});
+
+test('no forced retry on hold or a job in progress; no push of a delay notice', async () => {
+  for (const state of [{ date: pending.date, stories: 2, productionReady: false, generationJob: {state:'IDLE'} },
+    { stories: 0, productionReady: false, generationJob: {state:'RUNNING'} }]) {
+    const run = await simulate(at('07:30'), name => name === 'status' ? state : { ...pending, newsReady: false });
+    assert.equal(run.status, 'NEWS_NOT_READY');
+    assert.deepEqual(run.writes, []);
+  }
 });
 
 test('manual delivery status has a separate read-only branch', () => {
