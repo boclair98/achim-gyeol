@@ -63,4 +63,28 @@ class CollectionAgendaTest {
             assertThat(clusterer.cluster(category, reports(title).take(1))).isEmpty()
         }
     }
+
+    @Test
+    fun `서로 다른 매체가 먼저 한 번씩 나오고 남은 자리는 매체 내 순서를 지켜 채운다`() {
+        val paper = reports("공공데이터 개인정보 보호 조치").first()
+        val first = paper.copy(originalUrl = "https://news.paper.co.kr/a?no=511")
+        val second = paper.copy(originalUrl = "https://m.paper.co.kr/b")
+        val third = paper.copy(originalUrl = "https://news.paper.co.kr/c")
+        val other = paper.copy(originalUrl = "https://daily.example/post/1")
+        val last = paper.copy(originalUrl = "https://stream.example/post/2")
+        val articles = listOf(first, second, third, first.copy(originalUrl = first.originalUrl + "&utm_source=t"), other, last)
+        val diversified = diversifyNewsOutlets(articles)
+        assertThat(diversified).containsExactly(first, other, last, second, third)
+        val selection = selectBalancedCoverageArticles(listOf(diversified), maxTotal = 3)
+        assertThat(selection).containsExactly(first, other, last)
+        assertThat(ArticleClusterer().cluster(Category.TECH, selection).single().articles).hasSize(3)
+        assertThat(diversifyNewsOutlets(emptyList())).isEmpty()
+    }
+
+    @Test
+    fun `한 매체의 반복이 실제 소수 매체 기사를 독립 출처처럼 보이게 하지 않는다`() {
+        val same = reports("지역관광 활성화 정책", hostB = "m.a.example")
+        assertThat(diversifyNewsOutlets(same)).containsExactlyElementsOf(same)
+        assertThat(ArticleClusterer().cluster(Category.CULTURE, diversifyNewsOutlets(same))).isEmpty()
+    }
 }

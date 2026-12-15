@@ -7,7 +7,9 @@ import type { Briefing, Story, StoryInterest } from '@/lib/briefing';
 import { deviceHeaders } from '@/lib/device';
 import { cachedLiveBriefing, confirmationLabel, defaultEditionView, editionSourceCount, filterEditionStories, fragmentStoryId, koreaToday, lastLiveBriefingKey, parseLiveBriefing, safeNewsUrl, validEditionDate } from '@/lib/daily-letter';
 import { composeReceivedReading } from '@/lib/received-reading';
-import { ClaimDetails, ReadingGuide, SourcePublication } from './StoryNotes';
+import { editionNote } from '@/lib/newsletter/edition-notes';
+import { restoreRow } from '@/lib/restore-row';
+import { ClaimDetails, EditionContext, ReadingGuide, SourcePublication, SourceRole, citedLinks } from './StoryNotes';
 import { NewsEditionIndex } from './NewsEditionIndex';
 import styles from './DailyBriefingLetter.module.css';
 
@@ -159,6 +161,7 @@ function LetterContents({ briefing, reportingEnabled, font, onFontChange }: { br
         if (next.size === briefing.stories.length) void track('COMPLETE', briefing.id);
       }
     }
+    let stopRestoring: (() => void) | undefined;
     const timer = window.setTimeout(() => {
       setRead(readRef.current);
       if (story && previous !== story.id) {
@@ -170,15 +173,17 @@ function LetterContents({ briefing, reportingEnabled, font, onFontChange }: { br
         const target = trigger ?? document.getElementById('mail-contents');
         target?.focus({ preventScroll: true });
         if (trigger && origin) {
-          const top = Math.max(0, Math.min(origin.top, innerHeight - 48));
-          window.scrollBy({ top: trigger.getBoundingClientRect().top - top, behavior: 'instant' });
+          stopRestoring = restoreRow(trigger, origin.top, 'daily-letter');
         } else {
           target?.scrollIntoView({ block: 'start', behavior: 'instant' });
         }
         lastTrigger.current = null;
       }
     }, 0);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      stopRestoring?.();
+    };
   }, [briefing.id, briefing.stories.length, fragment, reportingEnabled, story]);
 
   async function share(story: Story) {
@@ -232,6 +237,8 @@ function LetterStory({ story, dateLabel, position, total, reportingEnabled, onSh
   const [imageFailed, setImageFailed] = useState(false);
   const { keyPoints, explanation, hasPlainExplanation, background, impact, watch, cautions, rest, supplemental } = composeReceivedReading(story);
   const confidence = confirmationLabel(story);
+  const cited = citedLinks(story);
+  const note = editionNote(story);
   const sources = story.sources.filter(source => safeNewsUrl(source.url));
   const sourceHeading = useRef<HTMLHeadingElement>(null);
   const image = safeNewsUrl(story.imageUrl);
@@ -249,7 +256,8 @@ function LetterStory({ story, dateLabel, position, total, reportingEnabled, onSh
     </aside>}
     <ArticleSection title="핵심 요약" lines={keyPoints} className={styles.lead} />
     <ArticleSection title={hasPlainExplanation ? "쉽게 읽기" : "주요 내용"} lines={explanation} className={styles.explanation} />
-    <ArticleSection title="확인할 점" lines={cautions} className={styles.uncertainty} />
+    <EditionContext note={note} />
+    <ArticleSection title={note ? "발행 당시 확인할 점" : "확인할 점"} lines={cautions} className={styles.uncertainty} />
     <ArticleSection title="보도 내용" lines={rest} className={styles.explanation} />
     <ReadingGuide story={story} />
     <ArticleSection title="알고 읽으면 쉬워요" lines={background} className={styles.background} />
@@ -264,7 +272,7 @@ function LetterStory({ story, dateLabel, position, total, reportingEnabled, onSh
     <footer className={styles.storyFooter}>
       {!!sources.length && <h2 ref={sourceHeading} tabIndex={-1}>원문과 출처</h2>}
       <div className={styles.sources}>{sources.map((source, index) =>
-        <a key={index} href={safeNewsUrl(source.url)!} target="_blank" rel="noopener noreferrer">원문 읽기 <span>({source.publisher})</span> <SourcePublication value={source.publishedAt} /></a>
+        <a key={index} href={safeNewsUrl(source.url)!} target="_blank" rel="noopener noreferrer">원문 읽기 <span>({source.publisher})</span> <SourceRole cited={cited} url={safeNewsUrl(source.url)!} /> <SourcePublication value={source.publishedAt} /></a>
       )}</div>
       <a className={styles.returnLink} href="#mail-contents">기사 목록으로</a>
     </footer>

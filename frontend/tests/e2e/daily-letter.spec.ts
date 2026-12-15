@@ -54,6 +54,35 @@ test('29-story edition keeps every headline accessible without mounting every ar
   expect(requests).toBe(1);
 });
 
+test('the public list returns to the focused row even when the lead photo fails late', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const data = edition();
+  data.stories[0].imageUrl = "http://127.0.0.1:4173/late-cover.png";
+  await page.route('**/api/briefings/today', route => route.fulfill({ json: data }));
+  let failPhoto!: () => void;
+  const pending = new Promise<void>(resolve => { failPhoto = resolve; });
+  await page.route('**/late-cover.png', async route => {
+    await pending;
+    await route.fulfill({ status: 404 });
+  });
+  await page.goto('/briefing/', { waitUntil: 'domcontentloaded' });
+  await page.addStyleTag({ content: 'html { overflow-anchor: none }' });
+  const row = page.locator('#list-story-907');
+  await expect(row).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const before = await row.evaluate(el => {
+    el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    return el.getBoundingClientRect().top;
+  });
+  await row.press('Enter');
+  await expect(page.locator('#news-907')).toBeFocused();
+  await page.getByRole('link', { name: '기사 목록', exact: true }).click();
+  await expect(row).toBeFocused();
+  failPhoto();
+  await expect(page.locator('img[src$="late-cover.png"]')).toHaveCount(0);
+  await expect.poll(() => row.evaluate((el, y) => Math.abs(el.getBoundingClientRect().top - y), before)).toBeLessThanOrEqual(2);
+});
+
 test('search and category include stories beyond the first page and restore the filter on return', async ({ page }) => {
   await page.route('**/api/briefings/today', route => route.fulfill({ json: edition() }));
   await page.goto('/briefing/');

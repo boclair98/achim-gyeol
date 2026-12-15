@@ -188,7 +188,7 @@ class ArticleClusterer {
 
     fun cluster(category: Category, articles: List<CollectedArticle>, limit: Int = 4): List<ArticleCluster> {
         val unique = articles
-            .filter { it.title.isNotBlank() && it.originalUrl.isNotBlank() }
+            .filter { it.title.isNotBlank() && canCite(it) }
             .sortedByDescending { it.publishedAt }
             .distinctBy { articleIdentity(it.originalUrl) }
             .map(::indexArticle)
@@ -223,11 +223,7 @@ class ArticleClusterer {
 
         return groups.mapNotNull { group ->
             val groupedArticles = group.map(IndexedArticle::article)
-            val independent = groupedArticles.sortedWith(
-                compareByDescending<CollectedArticle> { isPrimaryNewsSource(it.originalUrl) }
-                    .thenByDescending(CollectedArticle::editorialPriority)
-                    .thenByDescending(CollectedArticle::publishedAt),
-            ).distinctBy { newsSourceFamily(it.originalUrl) }
+            val independent = distinctReports(groupedArticles)
             if (independent.size < 2) return@mapNotNull null
             val selected = independent.take(6)
             val combinedText = groupedArticles.joinToString(" ") { "${it.title} ${it.description}" }
@@ -363,7 +359,9 @@ class NewsBriefingGenerator(
             val articles = selectBalancedCoverageArticles(
                 queryResults = categoryQueries.map { query ->
                     selectBalancedCoverageArticles(
-                        newsProviders.map { provider -> collectCoverageArticles(provider, query, coverageDate, providerWarnings) },
+                        newsProviders.map { provider ->
+                            diversifyNewsOutlets(collectCoverageArticles(provider, query, coverageDate, providerWarnings))
+                        },
                         maxArticlesPerCategory,
                     )
                 },
@@ -764,9 +762,7 @@ class NewsBriefingGenerator(
 internal fun isPrimaryNewsSource(url: String): Boolean {
     val host = runCatching { URI(url).host?.lowercase() }.getOrNull() ?: return false
     return host.endsWith(".go.kr") || host == "korea.kr" || host.endsWith(".korea.kr") ||
-        host == "opendart.fss.or.kr" || host.endsWith(".bok.or.kr") || host.endsWith(".kosis.kr") ||
-        host.endsWith(".fsc.go.kr") || host.endsWith(".fss.or.kr") || host.endsWith(".krx.co.kr") ||
-        host.endsWith(".kdca.go.kr")
+        listOf("bok.or.kr", "kosis.kr", "fss.or.kr", "krx.co.kr").any { host == it || host.endsWith(".$it") }
 }
 
 internal fun newsSourceFamily(url: String): String = runCatching {

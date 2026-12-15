@@ -4,7 +4,7 @@ import { useMemo, useRef, useState, type MouseEventHandler } from 'react';
 import { ArrowDown, ArrowRight, Check, ChevronRight, Search, X } from 'lucide-react';
 import { briefingCategoryOrder, type Briefing, type Story } from '@/lib/briefing';
 import { confirmationLabel, defaultEditionView, editionPageSize, editionSourceCount, filterEditionStories, koreaToday, safeNewsUrl, type EditionView } from '@/lib/daily-letter';
-import { storyPreview } from '@/lib/received-reading';
+import { articlePreview } from './StoryNotes';
 import styles from './DailyBriefingLetter.module.css';
 
 type IndexProps = {
@@ -49,7 +49,7 @@ export function NewsEditionIndex({ briefing, view, matches, read, missingStory, 
       </div>
       <div className={styles.search}>
         <Search size={18} aria-hidden="true" />
-        <input ref={searchRef} type="search" value={view.query} onChange={event => update({ query: event.target.value })} aria-label="기사 검색" aria-controls="edition-results" placeholder="제목이나 키워드로 찾기" />
+        <input ref={searchRef} type="search" value={view.query} onChange={event => update({ query: event.target.value })} aria-label="기사 검색" aria-controls="edition-results" placeholder="기사 검색" />
         {view.query && <button type="button" aria-label="검색어 지우기" onClick={() => { update({ query: '' }); searchRef.current?.focus(); }}><X size={17} aria-hidden="true" /></button>}
       </div>
       <div className={styles.categories} role="group" aria-label="기사 분야">
@@ -58,7 +58,7 @@ export function NewsEditionIndex({ briefing, view, matches, read, missingStory, 
       </div>
     </header>
     {missingStory && <p className={styles.missingStory} role="status">이 링크의 기사는 현재 편에서 찾을 수 없어요. 아래 목록에서 다시 찾아보세요.</p>}
-    {lead && <EditionSpotlight lead={lead} stories={briefing.stories} onStoryLink={onStoryLink} />}
+    {lead && <EditionSpotlight lead={lead} stories={briefing.stories} read={read} onStoryLink={onStoryLink} />}
     <section id="mail-contents" tabIndex={-1} className={styles.contents} aria-labelledby="edition-list-title">
       <header className={styles.listHeader}>
         <div>
@@ -79,10 +79,10 @@ export function NewsEditionIndex({ briefing, view, matches, read, missingStory, 
             <div className={styles.listCopy}>
               <ArticleMeta story={story} isRead={read.has(story.id)} />
               <h3>{story.title}</h3>
-              <ArticlePreview story={story} />
             </div>
             <NewsThumbnail story={story} />
             <ChevronRight className={styles.listArrow} size={17} aria-hidden="true" />
+            <ArticlePreview story={story} />
           </a>
         </li>)}
       </ul>}
@@ -96,12 +96,12 @@ export function NewsEditionIndex({ briefing, view, matches, read, missingStory, 
 }
 
 function ArticlePreview({ story }: { story: Story }) {
-  const preview = storyPreview(story);
+  const preview = articlePreview(story);
   if (!preview) return null;
-  return <p>{preview.caution && <b className={styles.cautionLabel}>확인할 점</b>}{preview.text}</p>;
+  return <p>{preview.caution && <><b className={styles.cautionLabel}>확인할 점</b>{' '}</>}{preview.text}</p>;
 }
 
-function EditionSpotlight({ lead, stories, onStoryLink }: { lead: Story; stories: Story[]; onStoryLink: MouseEventHandler<HTMLAnchorElement> }) {
+function EditionSpotlight({ lead, stories, read, onStoryLink }: Pick<IndexProps, 'read' | 'onStoryLink'> & { lead: Story; stories: Story[] }) {
   const related = useMemo(() => {
     const rest = stories.filter(story => story.id !== lead.id);
     const manySources = filterEditionStories(rest, { query: '', category: '', order: 'sources' }).filter(story => editionSourceCount(story) >= 3);
@@ -111,10 +111,7 @@ function EditionSpotlight({ lead, stories, onStoryLink }: { lead: Story; stories
     <article className={styles.feature}>
       <div className={styles.featureGrid}>
         <div className={styles.featureCopy}>
-          <div className={styles.featureMeta}>
-            <span className={styles.sectionLabel}>주요 뉴스</span>
-            <ArticleMeta story={lead} />
-          </div>
+          <ArticleMeta story={lead} isRead={read.has(lead.id)} />
           <h2><a id={`feature-title-${lead.id}`} href={articleFragment(lead)} onClick={onStoryLink}>{lead.title}</a></h2>
           <ArticlePreview story={lead} />
           <div className={styles.featureActions}>
@@ -127,11 +124,11 @@ function EditionSpotlight({ lead, stories, onStoryLink }: { lead: Story; stories
     </article>
     {!!related.stories.length && <aside className={styles.related}>
       <h2>{related.broad ? '여러 곳에서 다룬 뉴스' : '함께 읽을 뉴스'}</h2>
-      {related.broad && <p>연결된 서로 다른 출처 수 기준</p>}
+      {related.broad && <p>서로 다른 출처가 많은 순</p>}
       <ol>{related.stories.map((story, index) => <li key={story.id}>
         <a id={`related-story-${story.id}`} href={articleFragment(story)} onClick={onStoryLink}>
-          <span className={styles.relatedNumber} aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
-          <span className={styles.relatedCopy}><strong>{story.title}</strong><ArticleMeta story={story} /></span>
+          <span className={styles.relatedNumber} aria-hidden="true">{index + 1}</span>
+          <span className={styles.relatedCopy}><strong>{story.title}</strong><ArticleMeta story={story} isRead={read.has(story.id)} /></span>
         </a>
       </li>)}</ol>
     </aside>}

@@ -1,10 +1,61 @@
+.followup {
+  margin-block: 24px 18px;
+  font-size: var(--read-size, var(--letter-prose, 18px));
+  line-height: 1.75;
+  letter-spacing: -.012em;
+  color: var(--prose, var(--ink));
+}
+.kicker { color: var(--accent, var(--action)); font-size: 14px; font-weight: 600; }
+.followup h2 { margin: 5px 0 12px; color: var(--title); font-size: 1.2em; line-height: 1.4; letter-spacing: -.025em; font-weight: 700; }
+.followup p { margin: 0; text-wrap: pretty; }
+.followup p + p { margin-top: 16px; }
+.references { display: flex; flex-wrap: wrap; gap: 0 18px; margin-top: 7px; }
+
 .guide, .evidence {
   margin-block: clamp(20px, 3vw, 28px);
   font-size: var(--read-size, var(--letter-prose, 17px));
   line-height: 1.74;
-  color: var(--ink);
+  color: var(--prose, var(--ink));
+  letter-spacing: -.012em;
 }
-.guide div + div { margin-top: 20px; }
+.guide {
+  container-type: inline-size;
+  padding: clamp(15px, 3vw, 22px);
+  background: var(--wash);
+  border-radius: 16px;
+}
+.guide div + div { margin-top: 22px; padding-top: 20px; border-top: 1px solid #dce4ea; }
+.example {
+  width: 100%;
+  margin: 16px 0 10px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  text-align: right;
+  font-size: max(14px, .87em);
+  font-variant-numeric: tabular-nums;
+}
+.example caption { text-align: left; font-weight: 700; margin-bottom: 5px; }
+.example :is(td, th) { padding: 7px 4px; border-bottom: 1px solid #dce4ea; font-weight: 600; }
+.example thead { color: var(--muted); }
+.example :is(td, th) { overflow-wrap: anywhere; }
+.example span { display: none; }
+/* Keep each amount with its unit when three columns no longer fit. */
+@container (max-width: 16em) {
+  .example thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .example tbody tr { display: block; padding-block: 10px; border-bottom: 1px solid #dce4ea; }
+  .example tbody :is(th, td) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0 8px;
+    padding: 2px 0;
+    border: 0;
+  }
+  .example span { display: inline; color: var(--muted); font-weight: 400; }
+}
+.example tbody td:last-child { color: var(--accent, var(--action)); font-weight: 700; }
+.guide .exampleNote { color: var(--muted); font-size: max(14px, .84em); line-height: 1.6; }
 .guide > div > h2, .evidence > section > h2 {
   display: flex;
   align-items: center;
@@ -16,9 +67,9 @@
   letter-spacing: -.025em;
   font-weight: 700;
 }
-.guide svg, .evidence svg { flex: none; }
+.guide svg, .evidence svg { flex: none; color: var(--accent, var(--action)); }
 .guide p, .evidence p { margin: 0; text-wrap: pretty; }
-.guide a, .evidence a {
+.guide a, .evidence a, .references a {
   display: inline-flex;
   min-height: 44px;
   align-items: center;
@@ -30,7 +81,7 @@
   text-underline-offset: 4px;
   text-decoration-color: #64b798;
 }
-.guide a:hover, .evidence a:hover { text-decoration-color: currentColor; }
+.guide a:hover, .evidence a:hover, .references a:hover { text-decoration-color: currentColor; }
 .evidence { border-block: 1px solid var(--achim-border); }
 .evidence > summary {
   display: flex;
@@ -51,4 +102,16 @@
 .evidence li::marker { font-weight: 700; color: var(--action); }
 .evidence li > div { display: flex; flex-wrap: wrap; column-gap: 18px; }
 .evidence > section { padding-block: 14px 18px; }
-.date { display: inline-block; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.sourceRole {
+  display: inline-block;
+  margin-inline-start: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--wash);
+}
+.sourceRole[data-cited="true"] { color: #076754; background: #e2fbf2; }
+.date { display: inline-block; color: var(--muted); font-size: 14px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

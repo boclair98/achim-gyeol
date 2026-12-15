@@ -1,5 +1,7 @@
 package kr.briefly.integration
 
+import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
@@ -8,17 +10,19 @@ import org.springframework.stereotype.Component
 import org.springframework.web.client.RestClient
 import org.springframework.web.util.HtmlUtils
 import org.w3c.dom.Element
-import org.xml.sax.InputSource
 import tools.jackson.module.kotlin.jacksonObjectMapper
-import java.io.StringReader
+import java.io.ByteArrayInputStream
 import java.net.URI
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.time.format.ResolverStyle
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import javax.xml.parsers.DocumentBuilderFactory
 
@@ -172,30 +176,65 @@ class GdeltNewsClient(
     }.getOrNull().orEmpty().ifBlank { "해외 원문" }
 }
 
-private data class OfficialFeed(val publisher: String, val url: String, val profiles: Set<String>)
+internal data class OfficialFeed(
+    val publisher: String,
+    val url: String,
+    val profiles: Set<String>,
+    val matchTopic: Boolean = true,
+)
 
-@Component
-@ConditionalOnProperty(name = ["app.news.official-rss.enabled"], havingValue = "true", matchIfMissing = true)
-class OfficialRssNewsClient(
-    @Value("\${app.news.official-rss.read-timeout-seconds:20}") readTimeoutSeconds: Long,
-    @Value("\${app.news.official-rss.extra-feeds:}") extraFeeds: String,
-) : NewsProvider {
-    private val client = RestClient.builder()
+internal val officialFeeds = listOf(
+    OfficialFeed("한국은행", "https://www.bok.or.kr/portal/bbs/B0000552/news.rss?menuNo=200690", setOf("economy", "finance")),
+    OfficialFeed("국가데이터처", "https://mods.go.kr/menu.es?mid=a10301010000&act=rss", setOf("economy", "finance", "society")),
+    OfficialFeed("질병관리청", "https://www.kdca.go.kr/kdcaBbs/kdca/41/rssList.do?row=50", setOf("society", "life", "tech")),
+    OfficialFeed("행정안전부", "https://www.mois.go.kr/gpms/view/jsp/rss/rss.jsp?ctxCd=1012", setOf("policy", "society", "life", "tech")),
+    OfficialFeed("보건복지부", "https://www.mohw.go.kr/rss/board.es?mid=a10503000000&bid=0027", setOf("policy", "society", "life", "tech")),
+    OfficialFeed("문화체육관광부", "https://www.mcst.go.kr/common/rss/press.jsp", setOf("culture", "sports", "esports")),
+)
+
+private fun rssFetcher(readTimeoutSeconds: Long): (String) -> ByteArray {
+    val client = RestClient.builder()
         .requestFactory(SimpleClientHttpRequestFactory().apply {
             setConnectTimeout(Duration.ofSeconds(10))
             setReadTimeout(Duration.ofSeconds(readTimeoutSeconds.coerceIn(10, 60)))
         })
         .build()
-    private val cache = ConcurrentHashMap<LocalDate, List<Pair<OfficialFeed, CollectedArticle>>>()
-    private val feeds = listOf(
-        OfficialFeed("한국은행", "https://www.bok.or.kr/portal/bbs/B0000552/news.rss?menuNo=200690", setOf("economy", "finance")),
-        OfficialFeed("금융위원회", "https://www.fsc.go.kr/about/fsc_bbs_rss/?fid=0111", setOf("economy", "finance")),
-        OfficialFeed("질병관리청", "https://www.kdca.go.kr/bbs/kdca/41/rssList.do?row=50", setOf("society", "life")),
-        OfficialFeed("행정안전부", "https://www.mois.go.kr/gpms/view/jsp/rss/rss.jsp?ctxCd=1012", setOf("policy", "society", "life")),
-        OfficialFeed("보건복지부", "https://www.mohw.go.kr/rss/board.es?mid=a10503000000&bid=0027", setOf("policy", "society", "life")),
-        // 경찰청 보도자료는 사건·안전·수사 분야의 1차 발표를 보강한다.
-        OfficialFeed("경찰청", "https://www.police.go.kr/portal/bbs/rss.do?bbsId=B0000011&menuNo=200067", setOf("policy", "society", "life")),
-    ) + parseExtraFeeds(extraFeeds)
+    // Some XML endpoints omit the HTTP charset. Let the XML parser apply
+    // the declaration (or the XML default) instead of a Latin-1 text fallback.
+    return { url -> client.get().uri(URI(url)).retrieve().body(ByteArray::class.java) ?: byteArrayOf() }
+}
+
+/**
+ * 기관별 RSS 주소는 운영 환경에서 추가할 수 있도록 열어 둔다.
+ * 형식: publisher|url|profile1,profile2;publisher|url|profile3
+ * 예: 통계청|https://example.go.kr/rss|society,policy
+ */
+private fun parseExtraFeeds(raw: String): List<OfficialFeed> = raw
+    .split(';')
+    .mapNotNull { entry ->
+        val parts = entry.trim().split('|', limit = 3)
+        if (parts.size != 3) return@mapNotNull null
+        val publisher = parts[0].trim()
+        val url = parts[1].trim()
+        val profiles = parts[2].split(',').map(String::trim).filter(String::isNotBlank).toSet()
+        if (publisher.isBlank() || url.isBlank() || profiles.isEmpty() || !url.startsWith("https://")) null
+        else OfficialFeed(publisher, url, profiles, matchTopic = false)
+    }
+
+@Component
+@ConditionalOnProperty(name = ["app.news.official-rss.enabled"], havingValue = "true", matchIfMissing = true)
+class OfficialRssNewsClient internal constructor(
+    private val feeds: List<OfficialFeed>,
+    private val fetch: (String) -> ByteArray,
+) : NewsProvider {
+    @Autowired
+    constructor(
+        @Value("\${app.news.official-rss.read-timeout-seconds:20}") readTimeoutSeconds: Long,
+        @Value("\${app.news.official-rss.extra-feeds:}") extraFeeds: String,
+    ) : this(officialFeeds + parseExtraFeeds(extraFeeds), rssFetcher(readTimeoutSeconds))
+
+    private val log = LoggerFactory.getLogger(javaClass)
+    private val cache = ConcurrentHashMap<LocalDate, List<Pair<OfficialFeed, List<CollectedArticle>>>>()
 
     override fun search(query: String, display: Int, start: Int): List<CollectedArticle> {
         val zone = ZoneId.of("Asia/Seoul")
@@ -211,17 +250,30 @@ class OfficialRssNewsClient(
     ): List<CollectedArticle> {
         if (start > 1) return emptyList()
         val profile = profileFor(query) ?: return emptyList()
-        return cache.computeIfAbsent(coverageDate) {
-            feeds.flatMap { feed -> fetchFeed(feed, coverageDate, zone).map { feed to it } }
+        val terms = query.split(' ').filter { it.length >= 2 }
+        val matches = cache.computeIfAbsent(coverageDate) {
+            feeds.map { feed -> feed to fetchFeed(feed, coverageDate, zone) }
         }.filter { (feed) -> profile in feed.profiles }
-            .map { it.second }
+            .map { (feed, articles) ->
+                // A ministry publishes on many subjects. Never offer its entire feed
+                // to every query. Explicitly configured feeds keep their profile contract.
+                articles.filter { article ->
+                    !feed.matchTopic || terms.any { term ->
+                        article.title.contains(term, ignoreCase = true) || article.description.contains(term, ignoreCase = true)
+                    }
+                }
+            }
+        // Reserve a turn for each matching feed before truncating a long list.
+        return (0 until (matches.maxOfOrNull { it.size } ?: 0)).asSequence()
+            .flatMap { index -> matches.mapNotNull { it.getOrNull(index) } }
             .distinctBy(CollectedArticle::originalUrl)
             .take(display.coerceIn(1, 100))
+            .toList()
     }
 
     private fun fetchFeed(feed: OfficialFeed, coverageDate: LocalDate, zone: ZoneId): List<CollectedArticle> = runCatching {
-        val xml = client.get().uri(feed.url).retrieve().body(String::class.java).orEmpty()
-        if (xml.isBlank()) return emptyList()
+        val xml = fetch(feed.url)
+        if (xml.isEmpty()) return emptyList()
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = true
             setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
@@ -230,18 +282,19 @@ class OfficialRssNewsClient(
             setAttribute("http://javax.xml.XMLConstants/property/accessExternalDTD", "")
             setAttribute("http://javax.xml.XMLConstants/property/accessExternalSchema", "")
         }
-        val document = factory.newDocumentBuilder().parse(InputSource(StringReader(xml)))
+        val document = factory.newDocumentBuilder().parse(ByteArrayInputStream(xml))
         val items = document.getElementsByTagName("item")
         (0 until items.length).mapNotNull { index ->
             val item = items.item(index) as? Element ?: return@mapNotNull null
-            val title = item.childText("title").cleanHtml()
-            val rawUrl = item.childText("link").trim()
-            val description = item.childTexts("description").maxByOrNull(String::length).orEmpty().cleanHtml().take(1400)
-            val publishedAt = parsePublishedAt(item.childText("pubDate").ifBlank { item.childText("date") }, coverageDate, zone)
+            val publishedAt = parsePublishedAt(item.childText("pubDate").ifBlank { item.childText("date") }, zone)
                 ?: return@mapNotNull null
-            val url = runCatching { URI(feed.url).resolve(rawUrl).toString() }.getOrDefault(rawUrl)
-            if (title.isBlank() || url.isBlank() || publishedAt.atZoneSameInstant(zone).toLocalDate() != coverageDate) null
-            else CollectedArticle(
+            if (publishedAt.atZoneSameInstant(zone).toLocalDate() != coverageDate) return@mapNotNull null
+            val url = articleLink(feed.url, item.childText("link")) ?: return@mapNotNull null
+            val title = item.childText("title").cleanHtml()
+            if (title.isBlank()) return@mapNotNull null
+            val description = item.childTexts("description").maxByOrNull(String::length).orEmpty().cleanHtml()
+                .takeUnless { it == "EMPTY_CLOB()" }.orEmpty().take(1400)
+            CollectedArticle(
                 title = title,
                 description = description,
                 originalUrl = url,
@@ -251,14 +304,37 @@ class OfficialRssNewsClient(
                 imageUrl = item.representativeImageUrl(feed.url),
             )
         }
-    }.getOrDefault(emptyList())
+    }.getOrElse { cause ->
+        log.warn("Official feed unavailable: publisher={}, error={}", feed.publisher, cause.javaClass.simpleName)
+        emptyList()
+    }
+
+    // The feed publisher and priority are also attached to the returned article.
+    // A missing link must not resolve to the feed itself or confer that trust on another site.
+    private fun articleLink(feedUrl: String, raw: String): String? = runCatching {
+        val reference = raw.trim()
+        if (reference.isEmpty() || reference.startsWith('#')) return null
+        val origin = URI(feedUrl)
+        val link = origin.resolve(reference)
+        val host = link.host?.lowercase()?.removePrefix("www.") ?: return null
+        if (link.rawUserInfo != null || link.scheme !in setOf("http", "https") || link == origin ||
+            host != origin.host.lowercase().removePrefix("www.")) return null
+        // The ministry's RSS still emits HTTP, but these articles have an HTTPS endpoint.
+        if (host == "mcst.go.kr") link.toString().replaceFirst("http://", "https://") else link.toString()
+    }.getOrNull()
 
     private fun profileFor(query: String): String? = when {
-        listOf("응급", "공공병원", "인권", "산업재해", "장애인", "돌봄", "지역소멸", "소방")
+        listOf("e스포츠", "리그오브레전드", "MSI").any(query::contains) -> "esports"
+        listOf("스포츠", "선수단", "국가대표", "월드컵", "국제대회", "프로야구", "축구", "프로농구", "프로배구", "테니스")
+            .any(query::contains) -> "sports"
+        listOf("영화", "음악", "출판", "방송", "문화", "웹툰", "문학", "공연", "미술관", "관광")
+            .any(query::contains) -> "culture"
+        listOf("인공지능", "공공데이터", "개인정보", "임상시험").any(query::contains) -> "tech"
+        listOf("응급", "1인가구", "경찰", "재난 안전", "저출생", "고령화", "공공병원", "인권", "산업재해", "장애인", "돌봄", "지역소멸", "소방")
             .any(query::contains) -> "society"
-        listOf("대피", "경보", "단수", "피해구제", "예방접종", "대중교통")
+        listOf("대피", "경보", "기상특보", "단수", "피해구제", "예방접종", "대중교통")
             .any(query::contains) -> "life"
-        listOf("금융", "한국은행", "은행", "대출", "가계부채", "증시", "환율")
+        listOf("금융", "퇴직연금", "한국은행", "은행", "대출", "가계부채", "증시", "환율")
             .any(query::contains) -> "finance"
         listOf("금리", "물가", "환율", "증시", "금융", "부동산", "가계대출", "기업", "실적", "수출", "고용", "소비")
             .any(query::contains) -> "economy"
@@ -269,34 +345,27 @@ class OfficialRssNewsClient(
         else -> null
     }
 
-    /**
-     * 기관별 RSS 주소는 운영 환경에서 추가할 수 있도록 열어 둔다.
-     * 형식: publisher|url|profile1,profile2;publisher|url|profile3
-     * 예: 통계청|https://example.go.kr/rss|society,policy
-     */
-    private fun parseExtraFeeds(raw: String): List<OfficialFeed> = raw
-        .split(';')
-        .mapNotNull { entry ->
-            val parts = entry.trim().split('|', limit = 3)
-            if (parts.size != 3) return@mapNotNull null
-            val publisher = parts[0].trim()
-            val url = parts[1].trim()
-            val profiles = parts[2].split(',').map(String::trim).filter(String::isNotBlank).toSet()
-            if (publisher.isBlank() || url.isBlank() || profiles.isEmpty() || !url.startsWith("https://")) null
-            else OfficialFeed(publisher, url, profiles)
-        }
+    private val koreanRss = DateTimeFormatter.ofPattern("EEE, d M'월' uuuu HH:mm:ss 'KST'", Locale.KOREAN)
+        .withResolverStyle(ResolverStyle.STRICT)
+    private val compactRss = DateTimeFormatter.ofPattern("uuuuMMddHHmm").withResolverStyle(ResolverStyle.STRICT)
 
-    private fun parsePublishedAt(value: String, fallbackDate: LocalDate, zone: ZoneId): OffsetDateTime? {
+    private fun parsePublishedAt(value: String, zone: ZoneId): OffsetDateTime? {
         val raw = value.trim()
-        if (raw.isBlank()) return null
-        return sequenceOf<() -> OffsetDateTime>(
-            { ZonedDateTime.parse(raw, DateTimeFormatter.RFC_1123_DATE_TIME).toOffsetDateTime() },
-            { OffsetDateTime.parse(raw) },
-            { LocalDateTime.parse(raw, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.S")).atZone(zone).toOffsetDateTime() },
-            { LocalDateTime.parse(raw, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")).atZone(zone).toOffsetDateTime() },
-            { LocalDate.parse(raw.take(10)).atTime(12, 0).atZone(zone).toOffsetDateTime() },
-        ).mapNotNull { parser -> runCatching(parser).getOrNull() }.firstOrNull()
-            ?: fallbackDate.atTime(12, 0).atZone(zone).toOffsetDateTime().takeIf { raw.contains(fallbackDate.toString()) }
+        if (raw.isEmpty()) return null
+        // A partial or malformed timestamp isn't evidence of a noon publication.
+        return runCatching {
+            when {
+                raw.endsWith(" KST") && raw.contains('월') ->
+                    LocalDateTime.parse(raw, koreanRss).atOffset(ZoneOffset.ofHours(9))
+                raw.contains(',') -> ZonedDateTime.parse(
+                    raw.replace(" KST", " +0900"), DateTimeFormatter.RFC_1123_DATE_TIME,
+                ).toOffsetDateTime()
+                raw.length == 12 && raw.all(Char::isDigit) ->
+                    LocalDateTime.parse(raw, compactRss).atZone(zone).toOffsetDateTime()
+                raw.getOrNull(10) == ' ' -> LocalDateTime.parse(raw.replace(' ', 'T')).atZone(zone).toOffsetDateTime()
+                else -> OffsetDateTime.parse(raw)
+            }
+        }.getOrNull()
     }
 
     private fun Element.childText(localName: String): String = childTexts(localName).firstOrNull().orEmpty()
@@ -323,7 +392,7 @@ class OfficialRssNewsClient(
         }
     }
 
-    private fun String.cleanHtml(): String = HtmlUtils.htmlUnescape(replace(Regex("<[^>]+>"), " "))
+    private fun String.cleanHtml(): String = HtmlUtils.htmlUnescape(HtmlUtils.htmlUnescape(this).replace(Regex("<[^>]+>"), " "))
         .replace(Regex("\\s+"), " ")
         .trim()
 }

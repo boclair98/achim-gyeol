@@ -1,8 +1,28 @@
-import { ArrowUpRight, BookOpen, ChevronDown } from "lucide-react";
+import { ArrowUpRight, BookOpen, ChevronDown, MessageCircleQuestion } from "lucide-react";
 import type { Story } from "@/lib/briefing";
 import { safeNewsUrl } from "@/lib/daily-letter";
-import { articleEvidence, relatedGlossaryTerm } from "@/lib/received-reading";
+import { articleEvidence, corroboratedStatements, relatedGlossaryTerm, storyPreview } from "@/lib/received-reading";
+import { editionNote } from "@/lib/newsletter/edition-notes";
+import { explainHeadline, transitExample } from "@/lib/reading-guide";
 import styles from "./StoryNotes.module.css";
+
+export function articlePreview(story: Story) {
+  const note = editionNote(story);
+  if (note) return { text: note.lead, caution: !!note.compareFigures };
+  return storyPreview(story);
+}
+
+export function EditionContext({ note }: { note: ReturnType<typeof editionNote> }) {
+  if (!note) return null;
+  return <section className={styles.followup} aria-label="추가 보도">
+    <span className={styles.kicker}>{note.compareFigures ? "수치 비교" : "추가 보도"} · <time dateTime="2026-12-15">2026년 12월 15일 기준</time></span>
+    <h2>{note.heading}</h2>
+    <p>{note.lead}</p>
+    {note.detail.split("\n\n").map(paragraph => <p key={paragraph}>{paragraph}</p>)}
+    <div className={styles.references}>{note.links.map(([publisher, url]) =>
+      <a key={url} href={url} target="_blank" rel="noopener noreferrer">{publisher}<ArrowUpRight size={15} aria-hidden="true" /></a>)}</div>
+  </section>;
+}
 
 export function SourcePublication({ value, correction = false }: { value?: string; correction?: boolean }) {
   if (!value || !/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/u.test(value)) return null;
@@ -10,32 +30,45 @@ export function SourcePublication({ value, correction = false }: { value?: strin
   if (!Number.isFinite(date.getTime())) return null;
   const text = new Intl.DateTimeFormat("ko-KR", {
     timeZone: "Asia/Seoul", year: "numeric", month: "long", day: "numeric",
-    ...(correction ? { hour: "numeric", minute: "2-digit" } : {}),
+    hour: "numeric", minute: "2-digit",
   }).format(date);
-  return <time className={styles.date} dateTime={value} aria-label={`${correction ? "정정" : "원문 보도"} ${text} (한국 시간)`}>{text}</time>;
+  return <time className={styles.date} dateTime={value}>
+    <span className={styles.hidden}>{correction ? "정정" : "원문 보도"} </span>{text} (한국 시간)
+  </time>;
 }
 
-// Interpret the wording of a headline, without deriving a new total or forecast.
-function explainHeadline(story: Story) {
-  if (story.corrections?.length || story.verificationStatus === "CONFLICTING") return null;
-  const lowerBound = story.title.match(/최소\s*[\d,]+(?:만\s*[\d,]*)?명(?=\s*(?:사망|부상|실종|대피))/u)?.[0];
-  if (lowerBound) return {
-    heading: "‘최소’는 어떤 뜻인가요?",
-    text: `‘${lowerBound}’은 보도 당시 적어도 그만큼의 인원이 파악됐다는 뜻이에요. 이후 집계에 따라 숫자가 달라질 수 있어요.`,
-  };
-  if (/최저치.*반등/u.test(story.title)) return {
-    heading: "반등하면 예전 가격을 회복한 건가요?",
-    text: "반등은 내려가던 값이 다시 올랐다는 뜻이에요. 이 표현만으로는 내려가기 전 수준까지 회복했는지 알 수 없어요.",
-  };
-  return null;
+export function citedLinks(story: Story) {
+  return new Set(articleEvidence(story).flatMap(claim => claim.sources.map(source => safeNewsUrl(source?.url))).filter(Boolean));
 }
+
+export function SourceRole({ cited, url }: { cited: ReturnType<typeof citedLinks>; url: string }) {
+  if (!cited.size) return null;
+  return <small className={styles.sourceRole} data-cited={cited.has(url)}>{cited.has(url) ? "문장 근거" : "관련 보도"}</small>;
+}
+
+const formatWon = (value: number) => value.toLocaleString("ko-KR") + "원";
 
 export function ReadingGuide({ story }: { story: Story }) {
   const term = relatedGlossaryTerm(story);
   const note = explainHeadline(story);
-  if (!note && !term) return null;
+  const example = transitExample(story, corroboratedStatements(story));
+  if (!note && !term && !example) return null;
   return <aside className={styles.guide} aria-label="기사 해설">
-    {note && <div><h2>{note.heading}</h2><p>{note.text}</p></div>}
+    {example && <div>
+      <h2><MessageCircleQuestion size={21} aria-hidden="true" />교통비를 더 쓰면 얼마나 돌려받나요?</h2>
+      <p>한 달에 {formatWon(example[0].spending)}을 넘겨 쓴 금액만 계산해요. 초과분이 커져도 추가 환급은 {formatWon(example[2].refund)}까지예요.</p>
+      <table className={styles.example}>
+        <caption>월 교통비에 따른 추가 환급 계산 예시</caption>
+        <thead><tr><th scope="col">월 교통비</th><th scope="col">초과분</th><th scope="col">추가 환급</th></tr></thead>
+        <tbody>{example.map(row => <tr key={row.spending}>
+          <th scope="row"><span aria-hidden="true">월 교통비</span>{formatWon(row.spending)}</th>
+          <td><span aria-hidden="true">초과분</span>{formatWon(row.excess)}</td>
+          <td><span aria-hidden="true">추가 환급</span>{formatWon(row.refund)}</td>
+        </tr>)}</tbody>
+      </table>
+      <p className={styles.exampleNote}>기사에 나온 기준과 상한만 적용한 예시예요. 실제 환급액은 세부 조건에 따라 달라질 수 있어요.</p>
+    </div>}
+    {note && <div><h2><MessageCircleQuestion size={21} aria-hidden="true" />{note.heading}</h2><p>{note.text}</p></div>}
     {term && <div>
       <h2><BookOpen size={19} aria-hidden="true" />{term.name}</h2>
       <p>{term.explanation}</p>

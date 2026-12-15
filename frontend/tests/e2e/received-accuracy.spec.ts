@@ -48,6 +48,33 @@ async function readArticle(page: Page, row: Locator) {
 }
 
 for (const reader of readers) {
+  test(`${reader.name}에서 교통비 기준과 상한이 각각 확인될 때만 예시와 원문 역할을 표시한다`, async ({ page }) => {
+    const condition = "시민의 월 대중교통비가 4만 5000원을 넘으면 초과 이용액을 환급한다.";
+    const cap = "추가 환급액은 월 최대 1만 원이다.";
+    const row = await openList(page, reader, {
+      title: "시, 대중교통 추가 환급제 도입",
+      summary: "시민이 한 달 대중교통비로 4만 5000원을 넘게 쓰면 초과 이용액을 환급받을 수 있다. " + cap,
+      verificationStatus: "VERIFIED",
+      sources: [...sources, { publisher: "지역지", url: "https://local.example/news", publishedAt: "2024-04-14T05:30:00Z" }],
+      claims: [{ statement: condition, sources }, { statement: cap, sources }],
+    });
+    const article = await readArticle(page, row);
+    const table = article.getByRole("table", { name: /추가 환급 계산 예시/ });
+    const cells = table.getByRole("row").last().getByRole("cell");
+    await expect(cells).toContainText(["15,000원", "10,000원"]);
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.getByRole("button", { name: "큰 글자" }).click();
+    await page.addStyleTag({ content: "table :is(th, td) { font-size: 200% }" });
+    await expect(table).toBeVisible();
+    expect(await table.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+    await expect(article.locator("footer").getByText("문장 근거")).toHaveCount(2);
+    await expect(article.locator("footer").getByText("관련 보도")).toHaveCount(1);
+    const source = article.locator("footer a").first();
+    await expect(source).toHaveAccessibleName(/원문 보도 .*10:00.*한국 시간/);
+    await expect(source.locator("time")).toHaveAttribute("datetime", sources[0].publishedAt);
+  });
+
   for (const unchangedLead of [false, true]) {
     test(`${reader.name}에서 ${unchangedLead ? "한 줄 요약이 유지된" : "한 줄 요약도 바뀐"} 정정은 과거 수치를 다시 보여주지 않는다`, async ({ page }) => {
       const current = "교육에 참여할 수 있는 인원은 최대 42명이다.";

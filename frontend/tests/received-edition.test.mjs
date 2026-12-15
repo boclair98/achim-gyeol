@@ -3,7 +3,64 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 import { renderPreviewEml, renderReceivedMail } from "../lib/newsletter/render-received-mail.mjs";
-import { articleEvidence, composeReceivedReading, relatedGlossaryTerm, storyPreview } from "../lib/received-reading.ts";
+import { articleEvidence, corroboratedStatements, composeReceivedReading, relatedGlossaryTerm, storyPreview } from "../lib/received-reading.ts";
+import { explainHeadline, transitExample } from "../lib/reading-guide.ts";
+import { editionNote, notesDecember15 } from "../lib/newsletter/edition-notes.ts";
+
+test("날짜별 추가 보도는 같은 원문과 제목일 때만 연결하고 정정·출처 충돌 시 숨긴다", () => {
+  const titles = new Set();
+  for (const note of notesDecember15) {
+    const article = { title: note.title, verificationStatus: "DEVELOPING", sources: [{ url: note.original, publishedAt: "2026-12-14T12:40Z" }] };
+    assert.equal(editionNote(article), note);
+    assert.equal(editionNote({ ...article, title: article.title + " (수정)" }), undefined);
+    assert.equal(editionNote({ ...article, sources: [] }), undefined);
+    assert.equal(editionNote({ ...article, corrections: [{ reason: "정정" }] }), undefined);
+    assert.equal(editionNote({ ...article, verificationStatus: "CONFLICTING" }), undefined);
+    assert.equal(editionNote({ ...article, verificationStatus: "SINGLE_SOURCE" }), undefined);
+    assert.equal(editionNote({ ...article, sources: [{ url: note.original, publishedAt: "2026-12-15T12:40Z" }] }), undefined);
+    assert.equal(new Set(note.links.map(([,url]) => new URL(url).hostname)).size, 2);
+    for (const [publisher, url] of note.links) {
+      assert.ok(publisher);
+      assert.equal(new URL(url).protocol, "https:");
+    }
+    titles.add(article.title);
+  }
+  assert.equal(titles.size, 14);
+});
+
+test("환급 예시는 출처·기준·한도를 모두 대조하고 정정과 충돌에는 표시하지 않는다", () => {
+  const sources = [{ publisher: "방송", url: "https://TV.example/1" }, { publisher: "신문", url: "https://paper.example/1" }];
+  const condition = { statement: "월 대중교통비가 5만 원을 넘으면 초과 이용액을 환급한다.", sources };
+  const limit = { statement: "추가 환급액은 월 최대 2만 원이다.", sources };
+  const story = {
+    title: "대중교통 환급 안내", verificationStatus: "VERIFIED",
+    summary: "한 달 대중교통비로 5만 원을 넘게 쓰면 초과 이용액을 환급받을 수 있다. " + limit.statement,
+    claims: [condition, limit],
+  };
+  const example = (patch) => {
+    const input = { ...story, ...patch };
+    return transitExample(input, corroboratedStatements(input));
+  };
+  assert.deepEqual(example({}).map(row => row.refund), [0, 10000, 20000]);
+  for (const patch of [
+    { claims: [condition] }, { claims: [limit, { ...condition, sources: [sources[0], sources[0]] }] },
+    { verificationStatus: "DEVELOPING" }, { verificationStatus: "SINGLE_SOURCE" }, { verificationStatus: "CONFLICTING" },
+    { corrections: [{ reason: "적용 대상 변경" }] }, { uncertainty: "지원 금액은 미정이다." },
+    { summary: story.summary.replace("2만", "3만") }, { summary: story.summary.replace("초과", "초과분의 20%에 해당하는") },
+    { summary: story.summary + " 별도 지원은 3만 원이다." },
+    { summary: story.summary + " 해당 안내는 오보로 판명돼 폐기됐다." },
+  ]) assert.equal(example(patch), null);
+});
+
+test("해설은 후보자 발언과 환급의 의미만 풀이하며 정정 전 해석은 남기지 않는다", () => {
+  const speech = { title: "장관 후보자 발언", summary: "후보자는 정부의 공식 입장이 아니라고 밝혔다." };
+  assert.match(explainHeadline(speech).heading, /후보자/);
+  assert.equal(explainHeadline({ ...speech, corrections: [{}] }), null);
+  const transit = { title: "버스 요금 지원", summary: "이용료를 전액 환급하는 방식이다." };
+  assert.match(explainHeadline(transit).text, /대상/);
+  assert.equal(explainHeadline({ ...transit, summary: "교통비를 전액 환급하는 방식은 아니다." }), null);
+  assert.equal(explainHeadline({ ...transit, verificationStatus: "CONFLICTING" }), null);
+});
 
 const origin = "https://morningnews.coders.kr";
 const date = "2026-11-06";
@@ -100,6 +157,19 @@ test("an evidence paraphrase cannot silently broaden a qualified report in the r
   assert.ok(!reading.keyPoints.includes(broader));
 });
 
+test("two domains carrying the same named outlet are not counted twice for promotion", () => {
+  const lead = "시청이 버스 신청 창구를 공지한다.";
+  const story = {
+    ...readingFixture, oneLineSummary: lead,
+    claims: [{ statement: startDate, sources: [
+      { url: "https://a.example/story", publisher: "시민 신문" },
+      { url: "https://other.example/copy", publisher: "시민신문" },
+    ] }],
+  };
+  assert.deepEqual(composeReceivedReading(story).keyPoints, [lead]);
+  assert.equal(articleEvidence(story)[0].sources.length, 2);
+});
+
 test("a recap does not repeat its headline figure or discard other facts with that figure", () => {
   const lead = "한전 시스템에서 약 152만 명의 개인정보가 유출됐다.";
   const detail = "유출 규모는 약 152만 명으로 파악됐다.";
@@ -189,6 +259,10 @@ test("a follow-up in the same report beats a near-repeat of the title on the lis
 
 test("equal amounts do not erase differences in eligibility, direction, dates, negation or caps", () => {
   const reports = [
+    "구청이 상인회를 매월 5만 원씩 지원한다.",
+    "구청을 상인회가 매월 5만 원씩 지원한다.",
+    "구청 → 상인회 지원액은 월 5만 원이다.",
+    "구청 ← 상인회 지원액은 월 5만 원이다.",
     "올해 신규 가입자는 매월 5만 원을 받는다.",
     "올해 가입자는 매월 5만 원을 받는다.",
     "내년부터 가입자는 매월 5만 원을 받는다.",
@@ -218,6 +292,113 @@ test("a figure warning restricts promotion but retains each distinct statement a
   assert.deepEqual(reading.explanation, []);
   assert.deepEqual(reading.rest, [other, lead]);
   assert.deepEqual(storyPreview(story), { text: note, caution: true });
+});
+
+test("a spending threshold stays beside its cap even when only the cap is a verbatim claim", () => {
+  const opening = "시내버스 요금 환급을 시작한다.";
+  const threshold = "거주자가 한 달에 3만 원을 넘게 쓰면 초과분을 환급받는다.";
+  const cap = "환급액은 한 달 최대 5천 원이다.";
+  const full = "거주자가 한 달에 3만 원을 넘게 쓰면 초과분을 월 최대 5천 원까지 환급받는다.";
+  const story = {
+    title: "시내버스 요금 정산 기준 발표", oneLineSummary: opening,
+    summary: [opening, threshold, cap].join(" "), whyItMatters: full,
+    claims: [{ statement: cap, sources: crossLinks }], verificationStatus: "VERIFIED",
+  };
+  const reading = composeReceivedReading(story);
+  assert.deepEqual(reading.keyPoints, [threshold, cap]);
+  assert.deepEqual(storyPreview(story), { text: full, caution: false });
+  assert.ok([...reading.explanation, ...reading.rest].includes(opening));
+  const warning = "일부 수치는 두 출처에서 일치하는지 확인하지 못했어요.";
+  const cautionary = composeReceivedReading({ ...story, uncertainty: warning });
+  assert.deepEqual(cautionary.keyPoints, [opening]);
+  assert.deepEqual(cautionary.rest, [threshold, cap]);
+});
+
+test("a sourced eligibility condition can be found beyond the short summary, without promoting editorial advice", () => {
+  const impact = "기존 등록자만 다음 달 면제 대상이다.";
+  const instruction = "대상 여부는 발표 내용을 확인할 필요가 있다.";
+  const story = {
+    title: "도서관 이용료 면제", summary: "도서관 이용료 면제", whyItMatters: impact, whatToWatch: instruction,
+    claims: [impact, instruction].map(statement => ({ statement, sources: crossLinks })),
+    verificationStatus: "VERIFIED",
+  };
+  const reading = composeReceivedReading(story);
+  assert.deepEqual(reading.keyPoints, [impact]);
+  assert.deepEqual(reading.impact, []);
+  assert.deepEqual(reading.watch, [instruction]);
+  const unverified = composeReceivedReading({ ...story, verificationStatus: "SINGLE_SOURCE" });
+  assert.deepEqual(unverified.keyPoints, []);
+  assert.deepEqual(unverified.impact, [impact]);
+});
+
+test("corrections remove obsolete quantities written in words but retain relevant prose", () => {
+  const opening = "여름 교육 장소가 달라졌다.";
+  const current = "신청 정원은 아홉 명이다.";
+  const old = "교육에는 열두 명이 참가한다.";
+  const background = "기존 교육장은 공사 중이다.";
+  const story = {
+    title: "여름 실습 교육", oneLineSummary: opening, summary: [opening, current].join(" "),
+    plainExplanation: old, whyItMatters: "참가비는 오천 원이다.", uncertainty: "열두 명의 명단은 확인되지 않았다.",
+    backgroundContext: background, corrections: [{ reason: "정원 정정", correctedAt: "2026-07-12T12:00:00Z" }],
+  };
+  const reading = composeReceivedReading(story);
+  assert.ok(reading.keyPoints.includes(current));
+  assert.deepEqual(reading.background, [background]);
+  assert.doesNotMatch(JSON.stringify(reading), /열두 명|오천 원/);
+});
+
+test("source disagreements are visible in the list and unconnected caveats stay in supplemental material", () => {
+  const conflicting = "매체의 보도마다 접수 마감일이 다르다.";
+  const unrelated = "대통령은 국제회의 참석 여부를 확인하지 못했다.";
+  const relevant = "복지관은 추가 신청을 받는다.";
+  const story = {
+    title: "복지관 신청 접수", verificationStatus: "CONFLICTING",
+    summary: [relevant, conflicting, unrelated].join(" "), oneLineSummary: relevant,
+  };
+  const reading = composeReceivedReading(story);
+  assert.deepEqual(reading.cautions, [conflicting]);
+  assert.deepEqual(reading.supplemental, [unrelated]);
+  assert.deepEqual(storyPreview(story), { text: conflicting, caution: true });
+});
+
+test("a repeated topic in a later sentence does not bury genuinely new context in the preview", () => {
+  const lead = "노사 양측은 정기 회의를 앞두고 근로시간 논의를 열지 못했다.";
+  const detail = "노사 양측은 지난해에도 근로시간을 놓고 합의한 바 있다.";
+  const story = {
+    title: "노사, 정기 회의 앞두고 근로시간 논의 열지 못해",
+    oneLineSummary: lead, summary: [lead, detail].join(" "),
+  };
+  assert.deepEqual(storyPreview(story), { text: detail, caution: false });
+});
+
+test("a possessive particle alone is a repeat but a changed qualifier is a distinct fact", () => {
+  const first = "관계자는 협의 결과가 위원회 공식 입장이라고 말했다.";
+  const repeat = "관계자는 협의 결과가 위원회의 공식 입장이라고 말했다.";
+  const newFact = "관계자는 협의 결과가 위원회의 공식 입장이 아니라고 말했다.";
+  const reading = composeReceivedReading({
+    title: "회의 결과 안내", oneLineSummary: first, summary: [repeat, newFact].join(" "),
+  });
+  assert.deepEqual([...reading.keyPoints, ...reading.explanation, ...reading.rest], [first, newFact]);
+});
+
+test("a restart headline does not need a recap split into two echoes, but other durations survive", () => {
+  const note = "다음 운항일은 확인되지 않았다.";
+  const story = {
+    title: "여객선, 4개월 만에 운항 재개", oneLineSummary: "여객선이 4개월 만에 운항했다.",
+    summary: "여객선이 운항을 재개했다. 여객선 운항은 4개월 만이다.", uncertainty: note,
+  };
+  const copy = composeReceivedReading(story);
+  assert.doesNotMatch(JSON.stringify(copy), /4개월 만에 운항했다/);
+  assert.deepEqual(storyPreview(story), { text: note, caution: true });
+  const updated = composeReceivedReading({ ...story, oneLineSummary: "여객선이 5개월 만에 운항했다." });
+  assert.equal(updated.keyPoints[0], "여객선이 5개월 만에 운항했다.");
+  const shortObject = composeReceivedReading({
+    title: "중앙은행, 8년 만에 실물 금 매입 재개",
+    oneLineSummary: "중앙은행이 8년 만에 실물 금을 매입했다.",
+    summary: "중앙은행이 실물 금 매입을 재개했다. 금의 매입 규모는 확인되지 않았다.",
+  });
+  assert.equal(shortObject.keyPoints.length, 0);
+  assert.deepEqual(shortObject.cautions, ["금의 매입 규모는 확인되지 않았다."]);
 });
 
 test("a long, complete sentence is readable in the expanded body rather than cut off", () => {
@@ -257,6 +438,20 @@ test("definitions depend on the relevant institution, procedure or denominator",
   const ratio = "가계부채 비율 하락";
   assert.equal(term(ratio, "금융", "국내총생산(GDP) 대비 가계부채 비율이 낮아졌다.").publisher, "한국은행");
   assert.equal(term(ratio, "금융", "가처분소득 대비 가계부채 비율이 낮아졌다."), null);
+});
+
+test("financial and political background requires a specific topic and, where needed, article context", () => {
+  const term = (title, category, summary = "") => relatedGlossaryTerm({ title, category, summary });
+  assert.equal(term("한국은행, 실물 금 매입", "금융").publisher, "한국은행");
+  assert.equal(term("한국은행 예금 보유액 집계", "금융"), null);
+  assert.equal(term("수집가의 금 매입", "경제"), null);
+  assert.equal(term("신용대출 한도 변경", "금융"), null);
+  assert.equal(term("신용대출 한도 변경", "금융", "중도상환해약금도 면제한다.").publisher, "금융위원회");
+  assert.equal(term("국제유가 전망", "국제").publisher, "미국 에너지정보청(EIA)");
+  assert.equal(term("유가족 간담회", "국제"), null);
+  assert.equal(term("장관 임명", "정책", "국회 인사청문회 이후에 임명했다.").publisher, "국가법령정보센터");
+  assert.equal(term("장관 임명", "정책"), null);
+  assert.equal(term("미국 장관 임명", "국제"), null);
 });
 
 test("email links to every headline including articles beyond 15 with the edition date pinned", () => {

@@ -191,11 +191,15 @@ class OpenAiSummarizer(
                         기사 설명만으로 알 수 없는 배경, 원인, 전망을 상식으로 보충하지 마세요. 정부·기업의 계획이나 검토는 확정·시행으로 바꾸어 표현하지 마세요.
                         title은 누가 무엇을 바꾸었거나 결정했는지 한눈에 이해되는 중립적인 자체 제목으로 작성하세요. 질문형 낚시 제목, '충격', '역대급', '알고 보니' 같은 과장이나 원문에 없는 평가를 넣지 마세요.
                         oneLineSummary는 제목과 함께 읽게 됩니다. 제목에서 빠진 핵심 결과나 적용 대상·시점·조건을 담아 한 문장으로 완결하세요. 수치가 있다면 대상·상한과 함께 쓰고, 줄바꿈 없이 60자 이내로 적으세요.
-                        summary는 무엇이 달라졌는지부터 시작해 실제 대상·예외·이전과의 차이·결정 단계를 확인된 만큼 2~5문장으로 이어 쓰세요. 같은 조치에 딸린 면제·제외 조건은 그 조치 바로 다음에 쓰세요. 제목을 문장으로 바꾸거나 두 번째 사실을 채우려고 다른 사건을 덧붙이지 마세요.
+                        먼저 같은 사건에서 서로 다른 질문에 답하는 사실을 출처별로 맞춰 보세요. 동일 보도자료나 통신사 기사를 그대로 옮긴 두 링크만으로는 두 곳의 독립 보도가 아닙니다. 제목과 같은 말을 바꿔 쓴 두 문장, 한 명단을 사람별로 쪼갠 문장, ‘문제가 거론됐다’ 같은 말은 두 번째 사실로 세지 마세요.
+                        summary는 제목 다음에 읽는 짧은 기사입니다. 첫 문장은 제목에 없는 가장 구체적인 변화 또는 대상, 다음 문장은 실제 적용 방식과 조건, 그 다음은 확인된 전후 차이·이유·후속 단계 순으로 자연스럽게 연결하세요. 근거가 풍부하면 3~6문장으로 충분히 설명하고 확인된 사실이 둘이면 두 문장으로 끝내세요. 본문만 읽어도 누가 무엇을 했는지 알 수 있게 쓰세요.
+                        지원·교통·금융은 대상과 기간, 기준 금액을 넘은 부분인지 전액인지, 상한·예외를 한 덩어리로 설명하세요. 다른 조치의 대상을 섞지 마세요. 법안은 발의·통과·공포·시행을, 지표는 비교 기간·분모·단위와 잠정 여부를 구분하세요. 재난은 집계 시점과 지역을, 연구는 관찰 대상·관측 결과·한계를, 대회는 이전 단계와 이번 결과를 자료에 있을 때만 연결하세요.
+                        조치의 ‘이유’와 ‘그 뒤 벌어진 일’은 다릅니다. 원인·책임·효과가 확인되지 않으면 단정하지 마세요. 수치·인용·행동을 주체와 떼지 말고, 조건을 확인할 수 없을 때에는 uncertainty에 정확히 어떤 조건이 빠졌는지 적으세요. ‘제공된 자료’, ‘두 기사’, ‘교차 확인’ 같은 편집 과정 설명 대신 독자가 아직 알 수 없는 내용을 주어로 삼으세요.
                         backgroundContext는 이 결과를 이해하는 데 필요한 이전 제도·사건의 관계를 담으세요. plainExplanation은 처음 읽는 독자가 막힐 용어나 작동 방식이 있을 때 그 말이 이번 사건에서 무엇을 뜻하는지 한두 문장으로 풀어 주세요. 근거가 없거나 본문으로 충분하면 비워 두세요.
                         모든 문장은 신뢰할 수 있는 뉴스 편집자가 쓴 것처럼 담백하게 작성하세요. '쉽게 말하면', '초등학생도', '독자 여러분', '한마디로' 같은 상투적인 안내 표현이나 같은 설명의 반복으로 분량을 늘리지 마세요.
                         whyItMatters는 근거에서 구체적으로 확인되는 대상과 달라지는 조건·권리·결과만 씁니다. whatToWatch는 원문이 예고한 후속 결정·발표·절차가 있을 때만 쓰고, 예정과 확정을 구분하세요. 둘 다 새로운 정보가 없으면 빈 문자열로 두고 일반적인 관심·전망·행동 조언을 붙이지 마세요.
-                        추천할 기사의 keyFacts에는 같은 사건의 서로 다른 사실 2~5개를 담으세요. 본문의 핵심 수치와 조건을 빠짐없이 연결하고 각 사실을 직접 뒷받침하는 sourceIds만 두 개 이상 넣으세요. 한 사실을 표현만 바꿔 두 번 세지 마세요.
+                        추천할 기사의 keyFacts에는 같은 사건의 서로 다른 사실 2~5개를 담으세요. 각 statement는 요약·배경·후속 절차 중 실제 해당 문장을 그대로 쓰고, 주체·대상·수치·단위·조건을 문장째 뒷받침하는 sourceIds만 두 개 이상 넣으세요. 한 출처에 대상, 다른 출처에 금액만 있으면 그 조합을 공통 사실로 만들 수 없습니다.
+                        마지막으로 각 핵심 문장을 원래 두 보도에 다시 대조하세요. ‘이상’과 ‘초과’, ‘추산’과 ‘확정’, 이미 시행 중인 제도와 미래 계획을 확인하세요. 해설에는 구체적인 작동 방식이나 제도상 차이가 있을 때만 한 가지를 풀고, 보도에 없는 가상 혜택이나 사례는 만들지 마세요.
                         같은 사건의 사실을 두 가지 이상 교차 확인할 수 없다면 recommendedForMorningBriefing을 false로 두고 importanceReason에 그 이유를 적으세요. 이때 keyFacts는 확인된 0~1개만 담고 본문은 분량을 채우지 말고 비워도 됩니다.
                         출처가 충돌하거나 발표 전·검토 중·추산 상태이면 sourcesConflict 또는 uncertainty로 구분하세요. uncertainty에는 어떤 대상·수치·시점이 왜 불분명한지 짧고 구체적으로 쓰고, 자료가 부족한 것을 실제로 결정되지 않았다는 뜻으로 바꾸지 마세요.
                         근거가 부족하면 사실을 만들어내지 말고 uncertainty에 명시하세요.
@@ -278,7 +282,7 @@ class OpenAiSummarizer(
         "properties" to mapOf(
             "title" to mapOf("type" to "string"),
             "oneLineSummary" to mapOf("type" to "string", "description" to "추천 시 제목과 함께 읽을 같은 사건의 핵심 결과·대상·조건 한 문장, 줄바꿈 없이 60자 이하"),
-            "summary" to mapOf("type" to "string", "description" to "추천 시 새 사실부터 시작해 대상·예외·변경 전후·확정 단계 중 확인된 세부 사실을 담은 2~5문장"),
+            "summary" to mapOf("type" to "string", "description" to "추천 시 새 사실부터 시작해 대상·예외·변경 전후·확정 단계 중 확인된 세부 사실을 담은 2~6문장"),
             "backgroundContext" to mapOf("type" to "string", "description" to "별도 근거가 있는 이전 사건·제도와의 관계. 필요 없거나 확인할 수 없으면 빈 문자열"),
             "plainExplanation" to mapOf("type" to "string", "description" to "근거 안에서 쉬운 말로 푼 낯선 용어나 작동 방식. 본문으로 충분하면 빈 문자열"),
             "whyItMatters" to mapOf("type" to "string", "description" to "구체적으로 누가 어떤 변화를 겪는지. 확인된 추가 영향이 없으면 빈 문자열"),
@@ -361,8 +365,17 @@ internal fun requireBriefingContentShape(summary: AiSummary) {
     require('\n' !in summary.oneLineSummary && '\r' !in summary.oneLineSummary) {
         "한 줄 요약에는 줄바꿈을 넣을 수 없습니다"
     }
-    require(sentenceCount(oneLine) == 1) { "한 줄 요약은 한 문장이어야 합니다" }
-    require(sentenceCount(summary.summary) >= 2) { "상세 요약은 최소 두 문장이어야 합니다" }
+    require(sentencesOf(oneLine).size == 1) { "한 줄 요약은 한 문장이어야 합니다" }
+    val sentences = sentencesOf(summary.summary)
+    require(sentences.size >= 2) { "상세 요약은 최소 두 문장이어야 합니다" }
+    // Reject before persistence. A substring can cut off a negation or exception.
+    require(summary.title.trim().length <= 300 && summary.summary.trim().length <= 1200 &&
+        summary.backgroundContext.trim().length <= 600 && summary.plainExplanation.trim().length <= 800 &&
+        summary.whyItMatters.trim().length <= 700 && summary.whatToWatch.trim().length <= 500 &&
+        summary.keyFacts.all { it.statement.trim().length <= 700 }) { "기사 본문 또는 인용이 저장 가능한 길이를 벗어났습니다" }
+    require(sentences.distinctBy(::normalizeForComparison).size == sentences.size) {
+        "같은 문장을 반복해 상세 설명을 채울 수 없습니다"
+    }
 
     val topFields = listOf(summary.title, oneLine).map(::normalizeForComparison)
     val detailFields = listOf(
@@ -381,9 +394,8 @@ internal fun requireBriefingContentShape(summary: AiSummary) {
     }
 }
 
-private fun sentenceCount(value: String): Int = value.trim()
-    .split(Regex("(?<!\\d)[.!?。！？]+(?!\\d)\\s*"))
-    .count(String::isNotBlank)
+private val sentenceEnd = Regex("""(?<!\d)[.!?。！？]+(?!\d)\s*""")
+private fun sentencesOf(value: String) = value.trim().split(sentenceEnd).filter(String::isNotBlank)
 
 private val comparisonWhitespace = Regex("\\s+")
 private fun comparableText(value: String) = value.trim().replace(comparisonWhitespace, " ")

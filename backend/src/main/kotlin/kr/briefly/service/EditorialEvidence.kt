@@ -30,6 +30,34 @@ internal fun articleIdentity(rawUrl: String): String {
     }
 }
 
+private val reportSpaces = Regex("""\s+""")
+
+internal fun canCite(article: CollectedArticle): Boolean {
+    if (article.originalUrl.length !in 1..1000 || article.publisher.length > 255) return false
+    val uri = runCatching { URI(article.originalUrl) }.getOrNull() ?: return false
+    return uri.host != null && uri.rawUserInfo == null &&
+        (uri.scheme.equals("https", ignoreCase = true) || uri.scheme.equals("http", ignoreCase = true))
+}
+
+/** Keep the newest version from each outlet before choosing useful snippets.
+ * Identical long copies on distinct hosts are one piece of evidence. A shared
+ * headline or a short, formulaic description alone is insufficient to merge. */
+internal fun distinctReports(articles: List<CollectedArticle>): List<CollectedArticle> {
+    val copies = mutableSetOf<String>()
+    return articles.asSequence()
+        .filter(::canCite)
+        .sortedByDescending(CollectedArticle::publishedAt)
+        .distinctBy { newsSourceFamily(it.originalUrl) }
+        .sortedWith(compareByDescending<CollectedArticle> { isPrimaryNewsSource(it.originalUrl) }
+            .thenByDescending(CollectedArticle::editorialPriority)
+            .thenByDescending { it.description.isNotBlank() && it.description.trim() != it.title.trim() })
+        .filter { article ->
+            val description = article.description.trim().replace(reportSpaces, " ")
+            description.length < 60 || copies.add(article.title.trim().replace(reportSpaces, " ") + "\n" + description)
+        }
+        .toList()
+}
+
 internal data class CitedFact(val statement: String, val sourceIndexes: List<Int>)
 
 private val sourceRef = Regex("""S[1-9]\d*""")
@@ -43,7 +71,7 @@ internal fun resolveCitedFacts(facts: List<AiFact>, articleCount: Int): List<Cit
 
 private const val amount = """\d+(?:,\d{3})*(?:\.\d+)?"""
 private val numericFigure = Regex(
-    """(?<![A-Za-z\p{N}.,+−-])([+−-]?$amount(?:\s*[조억만천](?:\s*$amount)?)*)(여?)\s*(%\s*[pP]|%\s*포인트|퍼센트\s*포인트|%|퍼센트|달러|원|명|가구|건|곳|개월|개|대|표|시간|년)(?![A-Za-z0-9])""",
+    """(?<![A-Za-z\p{N}.,+−-])([+−-]?$amount(?:\s*[조억만천](?:\s*$amount)?)*)(여?)\s*(%\s*[pP]|%\s*포인트|퍼센트\s*포인트|%|퍼센트|달러|원|명|가구|건|곳|개월|개|대|표|시간|년|세대|세|살|월|일(?!본)|주일|회|톤|배럴)(?![A-Za-z0-9])""",
 )
 private val amountPart = Regex("""($amount)\s*([조억만천]?)""")
 private val magnitude = mapOf(
@@ -54,24 +82,44 @@ private val magnitude = mapOf(
 )
 private enum class AmountQualifier { APPROXIMATE, AT_MOST, AT_LEAST, LESS_THAN, MORE_THAN }
 private val precedingQualifier = Regex("""(?<![\p{L}\p{N}])(최대|최소|적어도|약|대략)[\p{Zs}\t]*$""")
-private val followingQualifier = Regex("""^[\p{Zs}\t]*(이상|이하|미만|초과|가량|안팎|정도|내외)""")
+private val followingQualifier = Regex("""^[\p{Zs}\t]*(?:[을를][\p{Zs}\t]*)?(이상|이하|미만|초과|가량|안팎|정도|내외|넘게|넘으면|넘는|밑돌|웃돌)""")
 private fun qualifier(word: String?): AmountQualifier? = when (word) {
     "최대", "이하" -> AmountQualifier.AT_MOST
     "최소", "적어도", "이상" -> AmountQualifier.AT_LEAST
-    "미만" -> AmountQualifier.LESS_THAN
-    "초과" -> AmountQualifier.MORE_THAN
+    "미만", "밑돌" -> AmountQualifier.LESS_THAN
+    "초과", "넘게", "넘으면", "넘는", "웃돌" -> AmountQualifier.MORE_THAN
     "약", "대략", "가량", "안팎", "정도", "내외" -> AmountQualifier.APPROXIMATE
     else -> null
 }
 private data class Figure(val value: BigDecimal, val unit: String, val qualifiers: Set<AmountQualifier>)
 
+private val compactDateBoundary = Regex("""(?<=\d[년월])(?=\d)""")
+private val calendarDate = Regex("""(?<![\d.])(?:(\d{4})년[ \t]*)?(\d{1,2})월(?:[ \t]*(\d{1,2})일(?!본))?""")
+
+// Preserve date pairs alongside individual units. A March 8 and an April 7
+// in the same report cannot corroborate a March 7 deadline.
+private fun calendarFigures(text: String) = buildSet {
+    for (match in calendarDate.findAll(text)) {
+        val (y, m, d) = match.destructured
+        val year = y.toIntOrNull()
+        val month = m.toInt()
+        val day = d.toIntOrNull()
+        if (year != null) add(Figure((year * 100 + month).toBigDecimal(), "년월", emptySet()))
+        if (day != null) {
+            add(Figure((month * 100 + day).toBigDecimal(), "월일", emptySet()))
+            if (year != null) add(Figure((year * 10000 + month * 100 + day).toBigDecimal(), "년월일", emptySet()))
+        }
+    }
+}
+
 private fun figures(text: String): Set<Figure> {
-    val normalized = Normalizer.normalize(text, Normalizer.Form.NFKC)
-    return numericFigure.findAll(normalized).mapNotNull { match ->
+    val normalized = Normalizer.normalize(text, Normalizer.Form.NFKC).replace(compactDateBoundary, " ")
+    return calendarFigures(normalized) + numericFigure.findAll(normalized).mapNotNull { match ->
         val (amountText, approximate, rawUnit) = match.destructured
         val unit = when (val compact = rawUnit.replace(" ", "").lowercase(Locale.ROOT)) {
             "%", "퍼센트" -> "%"
             "%p", "%포인트", "퍼센트포인트" -> "%p"
+            "살" -> "세"
             else -> compact
         }
         // A coarse expression like 5%대 is not asserting an exact 5.0%.

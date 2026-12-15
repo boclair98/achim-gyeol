@@ -6,6 +6,19 @@ import org.junit.jupiter.api.Test
 
 class KoreanBriefingValidationTest {
     @Test
+    fun `같은 문장의 반복이나 끝에 붙은 예외를 잘라야 하는 원고는 발행 후보에서 뺀다`() {
+        val repeated = validSummary().copy(summary = "요금 지원이 확대된다. 요금 지원이 확대된다.")
+        assertThatThrownBy { repeated.prepareCandidate() }.hasMessageContaining("반복")
+        for (copy in listOf("신청한다.신청한다.", "신청한다!!\n신청한다.", "신청한다. 지급한다. 신청한다.")) {
+            assertThatThrownBy { validSummary().copy(summary = copy).prepareCandidate() }.hasMessageContaining("반복")
+        }
+        val oversized = validSummary().copy(whyItMatters = "시범 운영 지역은 ".repeat(100) + "대상에서 제외된다.")
+        assertThatThrownBy { oversized.prepareCandidate() }.hasMessageContaining("길이")
+        val different = validSummary().copy(summary = "신청은 5월부터 가능하다. 지원금은 6월부터 지급한다.")
+        assertThat(different.prepareCandidate().summary).isEqualTo(different.summary)
+    }
+
+    @Test
     fun `같은 사건의 근거가 하나뿐인 제외 후보는 다른 일정으로 본문을 채우지 않아도 된다`() {
         val thin = validSummary().copy(
             title = "시립도서관 휴관 결정",

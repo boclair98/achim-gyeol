@@ -5,10 +5,12 @@ import Link from "next/link";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Bell, CalendarDays, Check, ChevronDown, Mail, RefreshCw } from "lucide-react";
 import type { Briefing, Story } from "@/lib/briefing";
 import { confirmationLabel, fragmentStoryId, koreaToday, safeNewsUrl, validEditionDate } from "@/lib/daily-letter";
-import { composeReceivedReading, storyPreview } from "@/lib/received-reading";
+import { composeReceivedReading } from "@/lib/received-reading";
+import { editionNote } from "@/lib/newsletter/edition-notes";
 import { editionLeadIndexes } from "@/lib/newsletter/edition-leads.mjs";
 import { readReceivedStorage, receivedApiBase, receivedDeviceHeaders, useReceivedEdition, writeReceivedStorage, type ReceivedEditionResult } from "@/lib/use-received-edition";
-import { ClaimDetails, ReadingGuide, SourcePublication } from "./StoryNotes";
+import { restoreRow } from "@/lib/restore-row";
+import { articlePreview, ClaimDetails, EditionContext, ReadingGuide, SourcePublication, SourceRole, citedLinks } from "./StoryNotes";
 import styles from "./ReceivedBriefing.module.css";
 
 const contentsId = "received-contents";
@@ -99,40 +101,6 @@ export function ReceivedEditionStatus({ state, date, onRetry, heading: Heading =
   </section>;
 }
 
-function restoreRow(row: HTMLElement, top: number) {
-  const visibleTop = Math.max(0, Math.min(top, window.innerHeight - 48));
-  function align() {
-    if (document.activeElement !== row) return;
-    const delta = row.getBoundingClientRect().top - visibleTop;
-    if (Math.abs(delta) > 1) window.scrollBy({ top: delta, behavior: "instant" });
-  }
-  align();
-
-  // The list remounts on return. A photo or font above this row can finish
-  // loading after focus, even when the row itself never changes size.
-  const contents = document.getElementById(contentsId);
-  if (!contents || typeof ResizeObserver === "undefined") return;
-  const controller = new AbortController();
-  let frame = 0;
-  const observer = new ResizeObserver(() => {
-    window.cancelAnimationFrame(frame);
-    frame = window.requestAnimationFrame(align);
-  });
-  observer.observe(contents);
-  const timeout = window.setTimeout(stop, 2000);
-  function stop() {
-    observer.disconnect();
-    window.cancelAnimationFrame(frame);
-    window.clearTimeout(timeout);
-    controller.abort();
-  }
-  for (const event of ["pointerdown", "touchstart", "wheel", "keydown", "resize"]) {
-    window.addEventListener(event, stop, { signal: controller.signal, passive: true });
-  }
-  row.addEventListener("blur", stop, { signal: controller.signal });
-  return stop;
-}
-
 function ReceivedEdition({ briefing, fragment, report }: { briefing: Briefing; fragment: string; report: boolean }) {
   const { id, stories, dateLabel, briefingDate } = briefing;
   const requested = fragmentStoryId(fragment);
@@ -192,7 +160,7 @@ function ReceivedEdition({ briefing, fragment, report }: { briefing: Briefing; f
         const target = row ?? document.getElementById(contentsId);
         target?.focus({ preventScroll: true });
         if (row && origin?.id === row.id) {
-          stopRestoring = restoreRow(row, origin.top);
+          stopRestoring = restoreRow(row, origin.top, contentsId);
         } else {
           target?.scrollIntoView({ block: row ? "center" : "start", behavior: "instant" });
         }
@@ -279,7 +247,7 @@ function ReceivedStoryRow({ story, index, showTeaser, opened, onOpen }: {
   const lead = index === 0;
   const metaId = `received-meta-${story.id}`;
   const titleId = `received-title-${story.id}`;
-  const teaser = showTeaser ? storyPreview(story) : undefined;
+  const teaser = showTeaser || editionNote(story)?.compareFigures ? articlePreview(story) : undefined;
   const sources = story.sources.filter(source => safeNewsUrl(source.url));
   const teaserId = `received-teaser-${story.id}`;
   return <li className={lead ? styles.leadItem : undefined}>
@@ -333,6 +301,8 @@ function ReceivedStory({ story, dateLabel, date, position, total, scope, publicH
   story: Story; dateLabel: string; date?: string; position: number; total: number; scope: string; publicHref: string; canReport: boolean;
 }) {
   const { keyPoints, explanation, hasPlainExplanation, rest, background, impact, watch, cautions, supplemental } = composeReceivedReading(story);
+  const cited = citedLinks(story);
+  const note = editionNote(story);
   const confidence = confirmationLabel(story);
   const displayedCautions = cautions.length ? cautions : story.verificationStatus === "CONFLICTING"
     ? ["출처가 서로 다르게 전한 부분이 있어요. 아래 원문을 함께 확인해 주세요."] : [];
@@ -368,8 +338,9 @@ function ReceivedStory({ story, dateLabel, date, position, total, scope, publicH
       {keyPoints.length === 1 ? <p>{keyPoints[0]}</p> : <ul>{keyPoints.map(point => <li key={point}>{point}</li>)}</ul>}
     </section>}
     {!!explanation.length && <StorySection label={hasPlainExplanation ? "쉽게 풀어 보면" : "주요 내용"} paragraphs={explanation} />}
+    <EditionContext note={note} />
     {!!displayedCautions.length && <aside className={styles.caveat} aria-labelledby="received-caveat">
-      <h2 id="received-caveat">확인할 점</h2>
+      <h2 id="received-caveat">{note ? "발행 당시 확인할 점" : "확인할 점"}</h2>
       {displayedCautions.map(note => <p key={note}>{note}</p>)}
     </aside>}
     {!!rest.length && <StorySection label="보도 내용" paragraphs={rest} />}
@@ -400,7 +371,7 @@ function ReceivedStory({ story, dateLabel, date, position, total, scope, publicH
         <h2 id="received-sources" tabIndex={-1} ref={sourcesHeading}>원문과 출처</h2>
         <ul>{sources.map(({ href, publisher, publishedAt, primary }, index) => <li key={index}>
           <a className={styles.sourceLink} href={href} target="_blank" rel="noopener noreferrer">
-            <span>{publisher || "원문 기사"}{primary && <small className={styles.sourceType}>1차 자료</small>}</span>
+            <span>{publisher || "원문 기사"}<SourceRole cited={cited} url={href} />{primary && <small className={styles.sourceType}>1차 자료</small>}</span>
             <span className={styles.sourceMeta}><SourcePublication value={publishedAt} /><ArrowUpRight size={16} aria-hidden="true" /></span>
           </a>
         </li>)}</ul>

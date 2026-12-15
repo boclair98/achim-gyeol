@@ -23,6 +23,50 @@ class EditorialEvidenceTest {
     private val published = OffsetDateTime.parse("2026-11-05T18:20:00+09:00")
 
     @Test
+    fun `다른 주소에 같은 긴 원고가 실려도 두 번째 매체의 독립 근거로 세지 않는다`() {
+        val title = "광역버스 환급 지원 확대"
+        val description = "광역버스 환급 신청을 다음 달부터 받는다. 주민등록 기준 거주지를 확인하며, 신청자에게는 심사를 마친 다음 달에 결과를 알린다."
+        val first = article("https://a.example/1", title, description)
+        val copy = article("https://b.example/2", title, description.replace("신청을 ", "신청을   "))
+        assertThat(ArticleClusterer().cluster(Category.SOCIETY, listOf(first, copy))).isEmpty()
+        val detail = article("https://c.example/3", title, "환급 신청은 내달부터 가능하며 심사 결과는 개별 통지된다.")
+        val invalid = article("https://user@d.example/bad", title)
+        val relative = article("//d.example/bad", title)
+        val longUrl = article("https://d.example/" + "a".repeat(1000), title)
+        val longName = detail.copy(publisher = "매".repeat(256))
+        assertThat(distinctReports(listOf(longUrl, longName))).isEmpty()
+        assertThat(distinctReports(listOf(first, copy, invalid, relative, detail))).containsExactly(first, detail)
+        assertThat(isPrimaryNewsSource("https://bok.or.kr/notice")).isTrue()
+        assertThat(isPrimaryNewsSource("https://bok.or.kr.example/notice")).isFalse()
+    }
+
+    @Test
+    fun `한 매체에서 고친 속보가 우선이고 같은 조건이면 설명이 있는 다른 매체를 먼저 쓴다`() {
+        val old = article("https://a.example/1", "개통 예정", "두 노선의 날짜가 정해졌다.")
+        val update = article("https://m.a.example/2", "개통 보류", at = published.plusMinutes(1))
+        val other = article("https://b.example/3", "개통 보류", "개통일은 추후 공지한다.")
+        assertThat(distinctReports(listOf(old, update, other))).containsExactly(other, update)
+    }
+
+    @Test
+    fun `나이와 지원 시점 및 한도 표현의 차이에 주의를 붙인다`() {
+        fun needsCaution(text: String, other: String) = hasUnconfirmedFigure(
+            listOf(text), listOf(CitedFact(text, listOf(0, 1))),
+            listOf(article("https://a.example/1", text), article("https://b.example/2", other)),
+        )
+        assertThat(needsCaution("19세 이상", "19살 이상")).isFalse()
+        assertThat(needsCaution("19세 이상", "19세 초과")).isTrue()
+        assertThat(needsCaution("3월 7일 시작", "3월 8일 시작")).isTrue()
+        assertThat(needsCaution("3월7일 접수", "4월7일 접수")).isTrue()
+        assertThat(needsCaution("3월 7일 접수", "3월 8일 접수, 4월 7일 지급")).isTrue()
+        assertThat(needsCaution("2026년3월7일", "2027년4월7일")).isTrue()
+        assertThat(needsCaution("2026년3월7일", "2026년 3월 7일")).isFalse()
+        assertThat(needsCaution("3회 지원", "3개월 지원")).isTrue()
+        assertThat(needsCaution("4만 5000원을 넘으면", "45,000원 이상")).isTrue()
+        assertThat(needsCaution("4만 5000원을 넘으면", "45,000원 초과")).isFalse()
+    }
+
+    @Test
     fun `기사 번호는 그대로 두고 명백한 추적 매개변수만 뺀다`() {
         val first = "https://paper.example/news/articleView.html?idxno=21"
         val second = "https://paper.example/news/articleView.html?idxno=22"

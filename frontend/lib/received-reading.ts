@@ -1,7 +1,7 @@
 import type { EvidenceClaim, Story } from "./briefing";
 import { editionLeadSentence } from "./newsletter/edition-leads.mjs";
 
-const tokenPattern = /[가-힣]+|[a-z][a-z0-9-]*|\d+(?:\.\d+)?|[<>=≤≥~∼±%↑↓]/gi;
+const tokenPattern = /[가-힣]+|[a-z][a-z0-9-]*|\d+(?:\.\d+)?|[<>=≤≥≠~∼±%↑↓→←↔]/gi;
 const commonEnding = /(?:되었습니다|됐습니다|되었다|됐다|하였습니다|했습니다|하였다|했다|은|는|이|가|을|를)$/u;
 const quantityEnding = /^(건|곳|명|원|대|개)(?:이|은|는|을|를|으로)$/u;
 const meaningfulQualifiers = [
@@ -12,7 +12,9 @@ const meaningfulQualifiers = [
   /일부/u, /최대/u, /최소/u, /(?:약|대략)\s*\d/u,
 ];
 const koreanDomainSuffixes = new Set(["co.kr", "or.kr", "go.kr", "ac.kr", "ne.kr"]);
-const caveatPattern = /확인되지 않|확인할 수 없|확인하기 어려|확인하지 못|확정되지 않|확정할 수 없|확정하기 어려|판단하기 어려|단정하기는? 어렵|특정할 수 없|알 수 없|출처.{0,25}엇갈/u;
+const caveatPattern = /확인되지 않|확인할 수 없|확인하기 어려|확인하지 못|확인된 것은 아니|확정되지 않|확정할 수 없|확정하기 어려|판단하기 어려|단정하기는? 어렵|특정할 수 없|알 수 없|출처.{0,25}엇갈/u;
+const disagreement = /(?:출처|보도|기사)(?:마다|별로|에 따라|끼리| 간에?).{0,30}(?:다르|달랐|엇갈|차이가)|(?:한|단일) (?:출처|매체|기사)에서만 (?:확인|보도)/u;
+const isCaveat = (text: string) => caveatPattern.test(text) || disagreement.test(text);
 
 const editorialGlossary = [
   {
@@ -44,6 +46,37 @@ const editorialGlossary = [
     explanation: "국회가 탄핵을 소추하면 헌법재판소가 해당 공직자를 파면할 사유가 있는지 살펴봐요. 이 과정이 심리이고, 결론을 발표하는 절차가 선고예요.",
     publisher: "헌법재판소",
     url: "https://www.ccourt.go.kr/site/kor/03/10302030000002020100508.jsp",
+  },
+  {
+    matches: /(?:장관|국무위원).{0,20}(?:임명|인사청문회)/u, categories: ["정책", "사회"],
+    context: /국회.{0,15}인사청문회/u,
+    name: "장관 인사청문회와 임명",
+    explanation: "장관 후보자에 대한 인사청문 요청을 받으면 국회 소관 상임위원회가 청문회를 열어요. 청문회를 여는 곳은 국회이고, 국무위원을 임명하는 사람은 대통령이에요.",
+    publisher: "국가법령정보센터",
+    url: "https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1029565381",
+  },
+  {
+    matches: /한국은행|한은(?:[,\s은이]|$)/u, categories: ["금융", "경제"],
+    context: /(?:^|[\s,‘“])(?:실물\s*)?금(?:을|의)?\s*(?:매입|보유|투자)/u,
+    name: "외환보유액과 금",
+    explanation: "한국은행은 위기 때 외국에 지급할 돈을 마련할 수 있도록 외환보유액을 운용해요. 금도 보유 자산에 들어가지만, 이자나 배당이 없고 보관 비용이 들어요.",
+    publisher: "한국은행",
+    url: "https://www.bok.or.kr/portal/bbs/B0000347/view.do?menuNo=200690&nttId=10083890",
+  },
+  {
+    matches: /대출|중도상환/u, categories: ["금융", "경제"],
+    context: /중도\s*상환\s*(?:해약금|수수료)/u,
+    name: "중도상환수수료가 생기는 이유",
+    explanation: "대출금을 일찍 갚으면 은행이 예상한 이자 수입이 줄어들 수 있어요. 은행은 이런 손실과 대출을 내줄 때 든 비용을 보전하기 위해 중도상환수수료를 받기도 해요.",
+    publisher: "금융위원회",
+    url: "https://www.fsc.go.kr/edu/news/81266?curPage=19&srchCtgry=&srchKey=&srchText=",
+  },
+  {
+    matches: /국제\s*유가|원유\s*가격/u, categories: ["국제", "경제", "금융"],
+    name: "석유 수급과 국제유가",
+    explanation: "원유 생산량을 단기간에 늘리기는 어렵고, 석유를 쓰는 설비를 다른 연료로 바꾸는 데도 시간이 걸려요. 그래서 공급이나 수요 전망이 달라질 때 유가가 크게 흔들릴 수 있어요.",
+    publisher: "미국 에너지정보청(EIA)",
+    url: "https://www.eia.gov/energyexplained/oil-and-petroleum-products/prices-and-outlook.php",
   },
   {
     matches: /양자\s*컴퓨(?:팅|터)/u, categories: ["국제", "테크", "경제", "정책"],
@@ -112,6 +145,10 @@ function figureSignature(value: string): string {
   return (numbers ?? []).map(number => number.replace(/\s/g, "")).join("/");
 }
 
+// A pre-correction count may be written in words, e.g. "열두 명".
+const spelledQuantity = /(?:^|[\s(‘“])(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열[한두세네]?|[일이삼사오육칠팔구십백천만억조]+)\s*(?:명|원|가구|건|팀|곳|개|개월|년|세|퍼센트)/u;
+const containsQuantity = (text: string) => Boolean(figureSignature(text)) || spelledQuantity.test(text);
+
 function wordSequence(value: string): string[] {
   return (clean(value).match(tokenPattern) ?? []).map(word => {
     const unit = quantityEnding.exec(word)?.[1];
@@ -129,49 +166,101 @@ function alreadySaid(candidate: string, prior: string): boolean {
   if (clean(candidate).replace(/[.!?。！？]$/u, "") === clean(prior).replace(/[.!?。！？]$/u, "")) return true;
   const wanted = compactEvent(candidate);
   const earlier = compactEvent(prior);
-  return wanted.length >= 4 && wanted.length === earlier.length &&
-    wanted.every((word, index) => word === earlier[index]);
+  if (wanted.length < 4 || wanted.length !== earlier.length) return false;
+  // Stripping both case particles must not swap the payer and the recipient.
+  const objects = (text: string) => new Set([...text.matchAll(/([가-힣]+)[을를](?![가-힣])/gu)].map(match => match[1]));
+  const swapsRole = (text: string, recipients: Set<string>) =>
+    [...text.matchAll(/([가-힣]+)[이가은는](?![가-힣])/gu)].some(match => recipients.has(match[1]));
+  if (swapsRole(candidate, objects(prior)) || swapsRole(prior, objects(candidate))) return false;
+  const changes = wanted.filter((word, index) => word !== earlier[index]);
+  if (!changes.length) return true;
+  // A single optional possessive in an otherwise identical long sentence
+  // ("정부 공식 입장" / "정부의 공식 입장") need not appear twice.
+  if (changes.length !== 1 || wanted.length < 7 || containsQuantity(candidate)) return false;
+  const index = wanted.findIndex((word, i) => word !== earlier[i]);
+  const left = wanted[index], right = earlier[index];
+  return index < wanted.length - 1 && Math.min(left.length, right.length) >= 2 &&
+    (left === right + "의" || right === left + "의");
 }
 
 // A change in a count, unit, qualifier or subject must survive. Normalize only
 // common sentence endings and a few equivalent headline verbs, not whole topics.
 function compactEvent(text: string) {
   return wordSequence(text.replace(/에서 발생한 지진/gu, " 지진").replace(/국내총생산\(GDP\)/giu, "국내총생산"))
+    .map(word => /^[가-힣][을를]$/u.test(word) ? word[0] : word)
     .map(word => word === "숨졌다" ? "사망" : word === "줄인다" || word === "축소한다" ? "축소" : word);
 }
 
-const figureWarning = /수치.{0,30}(?:값·단위|교차 확인|일치|확인하지 못)/u;
-const namedSubject = /(?:주석|대통령|총리|장관|위원장|후보자?|의원|대표|회장|교수|감독)(?:은|는|이|가)\s/u;
+const figureWarning = /(?:수치|숫자|금액).{0,45}(?:엇갈|다르|달랐|일치하지 않|확인할 수 없|확인하기 어렵|확인하지 못|확인되지 않|교차 확인 중)/u;
+const namedSubject = /(주석|대통령|총리|장관|위원장|후보자?|의원|대표|회장|교수|감독)(?:은|는|이|가)\s/u;
 
 /** A second official mentioned by both newspapers can be a different story.
  * Retain uncertain connections with the source material, outside the digest. */
 function separateReport(sentence: string, headline: string) {
-  if (!namedSubject.test(sentence)) return false;
+  const actor = namedSubject.exec(sentence)?.[1];
+  if (!headline || !actor) return false;
   const terms = new Set(wordSequence(headline).filter(word => word.length >= 2));
   const overlaps = wordSequence(sentence).filter(word => terms.has(word));
-  return !overlaps.some(word => word.length >= 3) && new Set(overlaps).size < 2;
+  return !overlaps.some(word => word.length >= 3 || word === actor) && new Set(overlaps).size < 2;
 }
 
 export function articleEvidence(story: Story) {
   const corrected = story.corrections?.length ? sentences(story.summary) : null;
   return (Array.isArray(story.claims) ? story.claims : []).filter(claim =>
-    typeof claim?.statement === "string" && Array.isArray(claim.sources) &&
+    typeof claim?.statement === "string" && claim.statement.trim() && Array.isArray(claim.sources) &&
     (corrected ? corrected.includes(claim.statement.trim()) : !separateReport(claim.statement, story.title)));
+}
+
+export function corroboratedStatements(story: Story) {
+  return articleEvidence(story).filter(claim => listedOutlets(claim) >= 2).map(claim => claim.statement.trim());
 }
 
 function listedOutlets(claim: EvidenceClaim): number {
   if (!Array.isArray(claim.sources)) return 0;
   const outlets = new Set<string>();
+  const publishers = new Set<string>();
   for (const source of claim.sources) {
     if (!source?.url) continue;
     try {
       const url = new URL(source.url);
       if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) continue;
-      const labels = url.hostname.toLowerCase().split(".");
-      outlets.add(labels.slice(koreanDomainSuffixes.has(labels.slice(-2).join(".")) ? -3 : -2).join("."));
+      const labels = url.hostname.toLowerCase().replace(/\.$/u, "").split(".");
+      const domain = labels.slice(koreanDomainSuffixes.has(labels.slice(-2).join(".")) ? -3 : -2).join(".");
+      outlets.add(domain);
+      const name = typeof source.publisher === "string" ? clean(source.publisher).replace(/\s+/gu, "") : "";
+      publishers.add(name || domain);
     } catch { /* An invalid link isn't evidence. */ }
   }
-  return outlets.size;
+  return Math.min(outlets.size, publishers.size);
+}
+
+// Threshold and cap often arrive as adjacent sentences, only the second
+// matching a verbatim claim. Keep both as written, in their original order.
+const threshold = /이상|이하|초과|미만|넘으면|넘게|넘을 때/u;
+const cap = /최대|상한|한도/u;
+function conditionPair(summary: string[]) {
+  for (let i = 1; i < summary.length; ++i) {
+    const condition = summary[i - 1], limit = summary[i];
+    if (!threshold.test(condition) || !cap.test(limit) || !containsQuantity(condition) || !containsQuantity(limit)) continue;
+    if (isCaveat(condition) || isCaveat(limit) || condition.length > 110 || limit.length > 110 || condition.length + limit.length > 165) continue;
+    const sameBenefit = ["환급", "지원", "지급", "할인", "적립", "공제", "대출"]
+      .some(term => condition.includes(term) && limit.includes(term));
+    if (sameBenefit) return [condition, limit];
+  }
+  return [];
+}
+
+// Headlines about a resumption often package the elapsed time and the
+// event together. Compare only those two grammatical forms against the title.
+function headlineRecaps(headline: string) {
+  const clauses = headline.split(/…+|\.{3,}|\s+—\s+/u).map(part => part.trim()).filter(Boolean);
+  const elapsed = /\d+\s*(?:년|개월|일|주)\s*만에\s+/u;
+  for (const clause of [...clauses]) {
+    if (elapsed.test(clause) && / 재개$/u.test(clause)) {
+      clauses.push(clause.replace(elapsed, ""), clause.replace(/ 재개$/u, ""));
+    }
+  }
+  return headline ? [headline, ...clauses] : [];
 }
 
 export function composeReceivedReading(story: Story) {
@@ -179,7 +268,7 @@ export function composeReceivedReading(story: Story) {
   const corrected = !!story.corrections?.length;
   const supplemental: string[] = [];
   const partition = (items: string[]) => items.filter(sentence => {
-    if (!separateReport(sentence, headline) || caveatPattern.test(sentence)) return true;
+    if (!separateReport(sentence, headline)) return true;
     if (!supplemental.includes(sentence)) supplemental.push(sentence);
     return false;
   });
@@ -189,7 +278,7 @@ export function composeReceivedReading(story: Story) {
   // non-numeric context, but figures must come from the corrected text itself.
   const currentLead = summary.includes(story.oneLineSummary?.trim() ?? "");
   const context = (copy?: string | null) => partition(sentences(copy)
-    .filter(item => !corrected || (currentLead && !figureSignature(item))));
+    .filter(item => !corrected || (currentLead && !containsQuantity(item))));
   const plain = context(story.plainExplanation);
   const background = context(story.backgroundContext);
   const impact = context(story.whyItMatters);
@@ -200,31 +289,33 @@ export function composeReceivedReading(story: Story) {
     seen.push(item);
     return true;
   });
-  const cautions = unique([
-    ...sentences(story.uncertainty).filter(item => !corrected ||
-      ((currentLead || figureWarning.test(item)) && !figureSignature(item))),
-    ...all.filter(sentence => caveatPattern.test(sentence)),
-  ], []);
-  const ordinary = (items: string[]) => items.filter(item => !caveatPattern.test(item) && !cautions.some(note => alreadySaid(item, note)));
-  const coreCopy = ordinary([...lead, ...summary, ...plain]);
-  const claims = !["CONFLICTING", "SINGLE_SOURCE"].includes(story.verificationStatus)
+  const notes = partition(sentences(story.uncertainty).filter(item => !corrected ||
+    ((currentLead || figureWarning.test(item)) && !containsQuantity(item))));
+  const cautions = unique([...notes, ...all.filter(isCaveat)], []);
+  const ordinary = (items: string[]) => items.filter(item => !isCaveat(item) && !cautions.some(note => alreadySaid(item, note)));
+  const contextFacts = [...impact, ...watch].filter(text =>
+    !/확인해|확인할 필요|살펴볼 필요|유의해/u.test(text) && (containsQuantity(text) || /적용|대상|시행|면제|제외/u.test(text)));
+  const coreCopy = ordinary([...lead, ...summary, ...plain, ...contextFacts]);
+  const allowHighlights = !["CONFLICTING", "SINGLE_SOURCE"].includes(story.verificationStatus);
+  const claims = allowHighlights
     ? articleEvidence(story).flatMap(claim => {
       const text = typeof claim?.statement === "string" ? claim.statement.trim() : "";
       // Near-duplicate detection is useful for layout, not corroboration:
       // removing even "일부" can change the population a report describes.
-      if (!text || text.length > 105 || caveatPattern.test(text) || listedOutlets(claim) < 2) return [];
+      if (!text || text.length > 105 || isCaveat(text) || listedOutlets(claim) < 2) return [];
       const match = coreCopy.find(sentence => sentence.replace(/\s+/gu, " ") === text.replace(/\s+/gu, " "));
       return match ? [match] : [];
     })
     : [];
   // A split headline can cover two facts with different numbers. Compare
   // against each full clause too, without discarding a new number or qualifier.
-  const headlineClauses = headline.split(/…+|\.{3,}|\s+—\s+/u).map(part => part.trim()).filter(Boolean);
-  const seen = headline ? [headline, ...headlineClauses] : [];
+  const seen = corrected ? [headline] : headlineRecaps(headline);
   const keyPoints: string[] = [];
   const hasFigureWarning = cautions.some(note => figureWarning.test(note));
-  const highlight = (items: string[]) => ordinary(items).filter(item => !hasFigureWarning || !figureSignature(item));
-  for (const item of highlight(corrected ? summary : [...lead, ...claims])) {
+  const highlight = (items: string[]) => ordinary(items).filter(item => !hasFigureWarning || !containsQuantity(item));
+  const pair = !corrected && allowHighlights && !hasFigureWarning ? conditionPair(summary) : [];
+  const priority = pair.length && highlight(pair).length === pair.length ? pair : [];
+  for (const item of highlight(corrected ? summary : [...priority, ...lead, ...claims])) {
     if (keyPoints.length >= 2) break;
     if (item.length > 110 || keyPoints.join("").length + item.length > 165 || seen.some(prior => alreadySaid(item, prior))) continue;
     // A short recap should not spend both lines on the same figure. This
@@ -248,7 +339,7 @@ export function composeReceivedReading(story: Story) {
   const highlightFigures = new Set(keyPoints.map(figureSignature).filter(Boolean));
   const previewWords = new Set<string>();
   for (const text of body) {
-    if (text.length > 165 || highlightFigures.has(figureSignature(text)) || (hasFigureWarning && figureSignature(text))) continue;
+    if (text.length > 165 || highlightFigures.has(figureSignature(text)) || (hasFigureWarning && containsQuantity(text))) continue;
     const words = wordSequence(text).filter(word => word.length >= 3);
     if (words.some(word => previewWords.has(word))) continue;
     explanation.push(text);
@@ -274,27 +365,35 @@ export function storyPreview(story: Story) {
   // Keep conditions together when the impact explicitly supplies the threshold
   // and the cap. A definition on its own doesn't explain what changed.
   const warning = reading.cautions.some(text => figureWarning.test(text));
+  const shortNotes = reading.cautions.filter(text => text.length <= 130 && (!warning || !containsQuantity(text)));
+  const note = shortNotes.find(text => !figureWarning.test(text)) ?? shortNotes[0];
+  if (note && story.verificationStatus === "CONFLICTING") return { text: note, caution: true };
   const candidates = [
-    ...reading.impact.filter(text => /최대|최소|이상|이하|초과|미만/u.test(text)),
+    ...reading.impact.filter(text => threshold.test(text) && cap.test(text)),
     ...reading.keyPoints,
-    ...sentences(story.summary).filter(text => reading.explanation.includes(text)),
+    ...sentences(story.summary).filter(text => reading.explanation.includes(text) || reading.rest.includes(text)),
     ...reading.impact,
   ];
   // If an opening line says little beyond the headline, the next sentence
   // often gives the reader a more useful action, condition, or next step.
-  const titleWords = new Set(wordSequence(story.title).filter(word => word.length > 1));
+  const topics = (value: string) => wordSequence(value)
+    .filter(word => word.length > 1)
+    .map(word => word.replace(/^(.{2,})의$/u, "$1").replace(/^만이다$/u, "만에"));
+  const titleWords = new Set(topics(story.title));
+  const titleFigures = figureSignature(story.title);
   const repeatsTitle = (text: string) => {
-    const words = wordSequence(text).filter(word => word.length > 1);
+    const figures = figureSignature(text);
+    if (figures && figures !== titleFigures) return false;
+    const words = topics(text);
     const repeated = words.filter(word => titleWords.has(word)).length;
-    return repeated >= 3 && repeated >= words.length * .65;
+    return repeated >= 3 && repeated >= Math.min(words.length, titleWords.size) * .6;
   };
   const alternatives = candidates.filter(text => !repeatsTitle(text));
+  if (!alternatives.length && note && !story.corrections?.length) return { text: note, caution: true };
   for (const text of [...alternatives, ...candidates.filter(repeatsTitle)]) {
-    if (warning && figureSignature(text)) continue;
+    if (warning && containsQuantity(text)) continue;
     const sentence = editionLeadSentence(story.title, text);
     if (sentence) return { text: sentence, caution: false };
   }
-  const shortNotes = reading.cautions.filter(text => text.length <= 130 && (!warning || !figureSignature(text)));
-  const note = shortNotes.find(text => !figureWarning.test(text)) ?? shortNotes[0];
   return note ? { text: note, caution: true } : undefined;
 }
