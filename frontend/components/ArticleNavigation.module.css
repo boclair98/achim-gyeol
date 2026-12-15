@@ -1,0 +1,110 @@
+.tools {
+  position: relative;
+  z-index: 4;
+  background: var(--paper, white);
+  --reader-accent: #087663;
+}
+.tools[data-sticky="true"] {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+}
+.tools[data-sticky="true"] ~ * :is([data-reading-section], a, button, summary, textarea) {
+  scroll-margin-top: calc(86px + env(safe-area-inset-top, 0px));
+}
+.tools ~ * [data-reading-section]:focus-visible {
+  outline: 2px solid #0b3d2e;
+  outline-offset: 4px;
+}
+.progress {
+  position: absolute;
+  inset: auto 0 0;
+  background: var(--reader-accent);
+  height: 2px;
+  transform-origin: left;
+  transform: scaleX(0);
+  pointer-events: none;
+}
+.tools .toggle, .sections button {
+  display: flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 600;
+  color: var(--muted);
+  text-align: left;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+.outline { margin-left: 8px; }
+.toggle {
+  gap: 3px;
+  padding-inline: 5px;
+  border-radius: 10px;
+  justify-content: center;
+}
+.toggle[aria-expanded="true"] { color: var(--action); background: var(--wash); }
+.toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.sections {
+  display: none;
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: min(100%, 360px);
+  max-height: min(55svh, 460px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px;
+  background: var(--paper, #fff);
+  border: 1px solid #dce4ea;
+  border-radius: 14px;
+  box-shadow: 0 12px 26px rgba(25, 31, 40, .12);
+}
+.sections[data-open="true"] { display: block; }
+.sections strong { display: none; }
+.sections button {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 8px 12px;
+  border-left: 2px solid #e5eaf0;
+  overflow-wrap: anywhere;
+}
+.sections button[aria-current] {
+  font-weight: 700;
+  color: var(--reader-accent);
+  border-color: currentColor;
+  background: #ebfaf5;
+}
+@media (hover: hover) {
+  .toggle:hover, .sections button:hover { background: var(--wash); color: var(--action); }
+}
+@media (min-width: 1200px) and (min-height: 620px) {
+  .tools .toggle { display: none; }
+  .sections {
+    display: block;
+    top: calc(100% + 32px);
+    left: calc(100% + clamp(40px, 5vw, 100px));
+    width: clamp(174px, 15vw, 220px);
+    padding: 4px;
+    border-radius: 0;
+    border: 0;
+    box-shadow: none;
+    background: transparent;
+    max-height: calc(100svh - 215px);
+  }
+  .sections strong {
+    display: block;
+    color: var(--title);
+    margin-bottom: 12px;
+    font-weight: 700;
+    font-size: 16px;
+  }
+}
+@media (max-width: 379px) {
+  .toggle { padding-inline: 0; }
+}
+@media (max-width: 349px) {
+  .outline { margin-left: 2px; }
+}

@@ -12,9 +12,10 @@ const meaningfulQualifiers = [
   /일부/u, /최대/u, /최소/u, /(?:약|대략)\s*\d/u,
 ];
 const koreanDomainSuffixes = new Set(["co.kr", "or.kr", "go.kr", "ac.kr", "ne.kr"]);
-const caveatPattern = /확인되지 않|확인할 수 없|확인하기 어려|확인하지 못|확인된 것은 아니|확정되지 않|확정할 수 없|확정하기 어려|판단하기 어려|단정하기는? 어렵|특정할 수 없|알 수 없|출처.{0,25}엇갈/u;
+const caveatPattern = /(?:확인|확정)(?:되지 않|할 수 없|된 (?:것|사실)(?:은|이) 아니)|확인하지 못|특정할 수 없|알 수 없|출처.{0,25}엇갈/u;
+const limitedEvidence = /(?:확인|확정|판단|단정)하기(?:는|가|도)?\s*(?:어렵|어려)|(?:확인|확정)(?:된)?\s*(?:내용|근거|사실|정보|발표)(?:이|가|은|는|도)?\s*없/u;
 const disagreement = /(?:출처|보도|기사)(?:마다|별로|에 따라|끼리| 간에?).{0,30}(?:다르|달랐|엇갈|차이가)|(?:한|단일) (?:출처|매체|기사)에서만 (?:확인|보도)/u;
-const isCaveat = (text: string) => caveatPattern.test(text) || disagreement.test(text);
+const isCaveat = (text: string) => caveatPattern.test(text) || limitedEvidence.test(text) || disagreement.test(text);
 
 const editorialGlossary = [
   {
@@ -191,28 +192,65 @@ function compactEvent(text: string) {
     .map(word => word === "숨졌다" ? "사망" : word === "줄인다" || word === "축소한다" ? "축소" : word);
 }
 
-const figureWarning = /(?:수치|숫자|금액).{0,45}(?:엇갈|다르|달랐|일치하지 않|확인할 수 없|확인하기 어렵|확인하지 못|확인되지 않|교차 확인 중)/u;
+const figureWarning = /(?:수치|숫자|금액).{0,45}(?:엇갈|다르|달랐|일치하지 않|확인할 수 없|확인하기(?:는|가|도)?\s*(?:어렵|어려)|확인하지 못|확인되지 않|교차 확인 중)/u;
 const namedSubject = /(주석|대통령|총리|장관|위원장|후보자?|의원|대표|회장|교수|감독)(?:은|는|이|가)\s/u;
 
 /** A second official mentioned by both newspapers can be a different story.
  * Retain uncertain connections with the source material, outside the digest. */
-function separateReport(sentence: string, headline: string) {
-  const actor = namedSubject.exec(sentence)?.[1];
-  if (!headline || !actor) return false;
+function separateReport(sentence: string, headline: string, summary: string[]) {
+  const subject = namedSubject.exec(sentence);
+  if (!headline || !subject) return false;
+  const actor = subject[1];
+  const action = sentence.slice(subject.index + subject[0].length);
+  // In e.g. "노동감독이 이뤄진다", 감독 refers to an inspection, not a person.
+  if (actor === "감독" && headline.includes("감독") && /^(?:이뤄|이루어|(?:시작|실시|진행)(?:되|된|됐))/u.test(action)) return false;
   const terms = new Set(wordSequence(headline).filter(word => word.length >= 2));
   const overlaps = wordSequence(sentence).filter(word => terms.has(word));
-  return !overlaps.some(word => word.length >= 3 || word === actor) && new Set(overlaps).size < 2;
+  if (overlaps.some(word => word.length >= 3 || word === actor) || new Set(overlaps).size >= 2) return false;
+  // A short name may be the only exact match. Check the action too ("참석하지").
+  const name = sentence.slice(0, subject.index).trim().split(/\s+/u).at(-1);
+  if (name && terms.has(name) && wordSequence(action).some(word =>
+    word.endsWith("하지") && terms.has(word.slice(0, -2)) && word.slice(0, -2) !== name)) return false;
+
+  // Repetition of the same official across the lead, summary and claims is
+  // not a link to the event. Use another sentence without that attribution.
+  const object = /^(([가-힣]{2,})[을를]) ([가-힣])/u.exec(action);
+  const namedInTitle = name && (terms.has(name) || (name.length === 1 && [...terms].some(term => term.startsWith(name))));
+  const objectParticle = /(?<=[가-힣])(?:도|을|를)(?=\s)/gu;
+  return !summary.some(line => {
+    if (namedSubject.test(line) || isCaveat(line)) return false;
+    // A claim can repeat the sentence with the headline speaker added.
+    if (namedInTitle && action.length >= 12 && line.replace(objectParticle, "") === action.replace(objectParticle, "")) return true;
+    // A follow-up can refer to a policy by its object ("연령을 낮…").
+    if (!object) return false;
+    const [, phrase, topic, verbStart] = object;
+    const afterObject = line.split(phrase)[1];
+    return terms.has(topic) && !!afterObject && afterObject.includes(" " + verbStart) &&
+      wordSequence(line).some(word => word !== topic && terms.has(word));
+  });
 }
 
 export function articleEvidence(story: Story) {
-  const corrected = story.corrections?.length ? sentences(story.summary) : null;
+  const summary = sentences(story.summary);
   return (Array.isArray(story.claims) ? story.claims : []).filter(claim =>
     typeof claim?.statement === "string" && claim.statement.trim() && Array.isArray(claim.sources) &&
-    (corrected ? corrected.includes(claim.statement.trim()) : !separateReport(claim.statement, story.title)));
+    (story.corrections?.length ? summary.includes(claim.statement.trim()) : !separateReport(claim.statement, story.title, summary)));
 }
 
 export function corroboratedStatements(story: Story) {
-  return articleEvidence(story).filter(claim => listedOutlets(claim) >= 2).map(claim => claim.statement.trim());
+  return articleEvidence(story).filter(claim => listedOutlets(claim) >= 2 && !isCaveat(claim.statement)).map(claim => claim.statement.trim());
+}
+
+// A price can be in the body while the change from the previous close
+// is only in a citation. Open the evidence without rewriting the article.
+export function showAdditionalFigures(story: Story) {
+  if (story.verificationStatus !== "VERIFIED" || story.corrections?.length) return false;
+  const body = [story.title, story.summary, story.oneLineSummary, story.backgroundContext,
+    story.whyItMatters, story.whatToWatch, story.plainExplanation, story.uncertainty].join(" ");
+  if (figureWarning.test(body) || disagreement.test(body)) return false;
+  const figures = new Set(figureSignature(body).split("/"));
+  return corroboratedStatements(story).some(statement =>
+    figureSignature(statement).split("/").some(value => value && !figures.has(value)));
 }
 
 function listedOutlets(claim: EvidenceClaim): number {
@@ -250,6 +288,25 @@ function conditionPair(summary: string[]) {
   return [];
 }
 
+// A lead may name the same programme and effective date as the opening
+// sentence, with only the benefit restated. Keep that sentence and both
+// conditions. Any extra wording, date, qualifier or figure keeps the lead too.
+const launch = /^([가-힣]+[이가]) (\d{4}년 \d{1,2}월(?: \d{1,2}일)?) ([가-힣 ]+) ([\p{L}\p{N}-]+[을를]) 시행한다\.$/u;
+function repeatsLaunch(text: string, opening: string, headline: string, points: string[]) {
+  if (points.length !== 2 || !headline.endsWith(" 시행")) return false;
+  const first = launch.exec(opening);
+  const lead = launch.exec(text);
+  if (!lead || !first || lead[1] !== first[1] || lead[2] !== first[2] || lead[4] !== first[4]) return false;
+  if (![lead[1].slice(0, -1), lead[2], lead[4].slice(0, -1)].every(term => headline.includes(term))) return false;
+  if (meaningfulQualifiers.some(signal => signal.test(text) || signal.test(opening) || signal.test(headline))) return false;
+  if ([opening, ...points].some(sentence => /제외|예외|한정|않|아니|없|보류|검토|미정|예정/u.test(sentence))) return false;
+  const benefit = /^([가-힣]{2,})[을를] ((?:추가 )?(환급|지원|할인|적립|공제))하는$/u.exec(lead[3]);
+  if (!benefit) return false;
+  const [, cost, benefitType, action] = benefit;
+  const costs = points[0].split(/\s+/u).map(word => word.replace(/(?:으로|로|이|가|을|를|은|는)$/u, ""));
+  return costs.includes(cost) && points[0].includes(action) && points[1].includes(benefitType);
+}
+
 // Headlines about a resumption often package the elapsed time and the
 // event together. Compare only those two grammatical forms against the title.
 function headlineRecaps(headline: string) {
@@ -266,13 +323,14 @@ function headlineRecaps(headline: string) {
 export function composeReceivedReading(story: Story) {
   const headline = story.title.trim();
   const corrected = !!story.corrections?.length;
+  const published = sentences(story.summary);
   const supplemental: string[] = [];
   const partition = (items: string[]) => items.filter(sentence => {
-    if (!separateReport(sentence, headline)) return true;
+    if (!separateReport(sentence, headline, published)) return true;
     if (!supplemental.includes(sentence)) supplemental.push(sentence);
     return false;
   });
-  const summary = corrected ? sentences(story.summary) : partition(sentences(story.summary));
+  const summary = corrected ? published : partition(published);
   const lead = corrected ? [] : partition(sentences(story.oneLineSummary));
   // Older corrections only replaced summary. An unchanged lead lets us keep
   // non-numeric context, but figures must come from the corrected text itself.
@@ -332,7 +390,10 @@ export function composeReceivedReading(story: Story) {
   }
   // A warning limits promotion. Equal figures alone never justify dropping
   // a sentence from the full reading.
-  const body = unique(ordinary([...plain, ...summary, ...lead]), seen);
+  const additionalLead = priority.length && priority.every(item => keyPoints.includes(item))
+    ? lead.filter(item => !repeatsLaunch(item, summary[0], headline, keyPoints))
+    : lead;
+  const body = unique(ordinary([...plain, ...summary, ...additionalLead]), seen);
   // Prefer a new detail over repeating the opening figure or subject.
   // This only chooses the preview; every other sentence remains in rest.
   const explanation: string[] = [];

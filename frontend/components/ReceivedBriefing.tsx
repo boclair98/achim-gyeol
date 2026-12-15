@@ -10,7 +10,8 @@ import { editionNote } from "@/lib/newsletter/edition-notes";
 import { editionLeadIndexes } from "@/lib/newsletter/edition-leads.mjs";
 import { readReceivedStorage, receivedApiBase, receivedDeviceHeaders, useReceivedEdition, writeReceivedStorage, type ReceivedEditionResult } from "@/lib/use-received-edition";
 import { restoreRow } from "@/lib/restore-row";
-import { articlePreview, ClaimDetails, EditionContext, ReadingGuide, SourcePublication, SourceRole, citedLinks } from "./StoryNotes";
+import { ArticleNavigation } from "./ArticleNavigation";
+import { articleDate, articleImage, PreviousCoverage, readingExample, SourceSentences, articlePreview, ClaimDetails, EditionContext, ReadingGuide, SourcePublication, SourceRole, citedLinks } from "./StoryNotes";
 import styles from "./ReceivedBriefing.module.css";
 
 const contentsId = "received-contents";
@@ -187,8 +188,11 @@ function ReceivedEdition({ briefing, fragment, report }: { briefing: Briefing; f
     const offset = scope ? sequence.findIndex(item => item.id === story.id) : position;
     const next = sequence[offset + 1];
     return <div className={styles.reading} data-font={font}>
-      <div className={styles.readingBar}>
-        <a href={`#${contentsId}`} className={styles.textAction}><ArrowLeft size={18} aria-hidden="true" /> 뉴스 목록</a>
+      <ArticleNavigation key={"tools-" + story.id} storyId={story.id} className={styles.readingBar} back={
+        <a href={`#${contentsId}`} className={styles.textAction} aria-label="뉴스 목록">
+          <ArrowLeft size={18} aria-hidden="true" /><span><span className={styles.listPrefix}>뉴스 </span>목록</span>
+        </a>
+      }>
         <div className={styles.fontControls} role="group" aria-label="글자 크기">
           {fontOptions.map(([size, label, accessibleLabel]) => <button type="button" key={size} aria-label={accessibleLabel} aria-pressed={size === font}
             onClick={() => { setFont(size); writeReceivedStorage(fontKey, size); }}>{label}</button>)}
@@ -196,7 +200,7 @@ function ReceivedEdition({ briefing, fragment, report }: { briefing: Briefing; f
         {next && <a href={storyAnchor(next.id)} className={styles.nextQuick} aria-label={scope ? `다음 ${scope} 기사` : "다음 뉴스"}>
           <span>다음</span><ArrowRight size={18} aria-hidden="true" />
         </a>}
-      </div>
+      </ArticleNavigation>
       <ReceivedStory key={story.id} story={story} dateLabel={dateLabel} date={briefingDate}
         position={offset + 1} total={sequence.length} scope={scope} publicHref={`/briefing/${date}${storyAnchor(story.id)}`} canReport={report} />
       <ArticleNeighbors previous={sequence[offset - 1]} next={next} scope={scope} />
@@ -254,7 +258,7 @@ function ReceivedStoryRow({ story, index, showTeaser, opened, onOpen }: {
     <a href={storyAnchor(story.id)} id={rowId(story.id)} className={styles.row}
       aria-labelledby={titleId} aria-describedby={teaser ? `${metaId} ${teaserId}` : metaId}
       onClick={event => onOpen(event, story.id)} data-received-story={story.id} data-lead={lead}
-      data-has-photo={lead && !!safeNewsUrl(story.imageUrl)}>
+      data-has-photo={lead && !!articleImage(story)}>
       <span className={styles.rowText}>
         <span className={styles.rowHeading}>
           <span className={styles.rowMeta} id={metaId}>
@@ -282,7 +286,7 @@ function ReceivedStoryRow({ story, index, showTeaser, opened, onOpen }: {
 
 function StoryThumbnail({ story }: { story: Story }) {
   const [failed, setFailed] = useState(false);
-  const href = safeNewsUrl(story.imageUrl);
+  const href = articleImage(story);
   if (!href || failed) return null;
   // The full, credited photograph is in the article. This is a visual cue on the same link.
   return <span className={styles.thumbnail}>
@@ -302,6 +306,7 @@ function ReceivedStory({ story, dateLabel, date, position, total, scope, publicH
 }) {
   const { keyPoints, explanation, hasPlainExplanation, rest, background, impact, watch, cautions, supplemental } = composeReceivedReading(story);
   const cited = citedLinks(story);
+  const example = readingExample(story);
   const note = editionNote(story);
   const confidence = confirmationLabel(story);
   const displayedCautions = cautions.length ? cautions : story.verificationStatus === "CONFLICTING"
@@ -318,7 +323,7 @@ function ReceivedStory({ story, dateLabel, date, position, total, scope, publicH
   const sourcesHeading = useRef<HTMLHeadingElement>(null);
   return <article id={`news-${story.id}`} tabIndex={-1} aria-labelledby={`received-headline-${story.id}`} className={styles.story}>
     <div className={styles.articleMeta}>
-      <span><strong>{story.category}</strong><time dateTime={date}>{dateLabel}</time>{confidence && <span className={styles.confidence}>{confidence}</span>}</span>
+      <span><strong>{story.category}</strong><time dateTime={date}>{articleDate(dateLabel, date)}</time>{confidence && <span className={styles.confidence}>{confidence}</span>}</span>
       <span className={styles.folioCount} aria-label={`${scope || "전체"} ${total}건 중 ${position}번째`}>{scope || "전체"} {position} / {total}</span>
     </div>
     <h1 id={`received-headline-${story.id}`}>{story.title}</h1>
@@ -329,7 +334,7 @@ function ReceivedStory({ story, dateLabel, date, position, total, scope, publicH
         sourcesHeading.current?.scrollIntoView({ block: "start", behavior: "instant" });
       }}>원문 {sources.length}건 보기 <ArrowDown size={16} aria-hidden="true" /></button>}
     </div>
-    {!!story.corrections?.length && <section className={styles.storySection}>
+    {!!story.corrections?.length && <section className={styles.storySection} data-reading-section="바로잡은 내용">
       <h2>바로잡은 내용</h2>
       {story.corrections.map((correction, index) => <p key={index}>{correction.reason} <SourcePublication value={correction.correctedAt} correction /></p>)}
     </section>}
@@ -337,15 +342,16 @@ function ReceivedStory({ story, dateLabel, date, position, total, scope, publicH
       <h2 id="received-takeaway">핵심 내용</h2>
       {keyPoints.length === 1 ? <p>{keyPoints[0]}</p> : <ul>{keyPoints.map(point => <li key={point}>{point}</li>)}</ul>}
     </section>}
+    {example && <ReadingGuide story={story} example={example} />}
     {!!explanation.length && <StorySection label={hasPlainExplanation ? "쉽게 풀어 보면" : "주요 내용"} paragraphs={explanation} />}
     <EditionContext note={note} />
-    {!!displayedCautions.length && <aside className={styles.caveat} aria-labelledby="received-caveat">
+    {!!displayedCautions.length && <aside className={styles.caveat} aria-labelledby="received-caveat" data-reading-section={note ? "발행 당시 확인할 점" : "확인할 점"}>
       <h2 id="received-caveat">{note ? "발행 당시 확인할 점" : "확인할 점"}</h2>
       {displayedCautions.map(note => <p key={note}>{note}</p>)}
     </aside>}
     {!!rest.length && <StorySection label="보도 내용" paragraphs={rest} />}
-    <ReadingGuide story={story} />
-    {!!contextTopics.length && <details className={styles.moreContext} open>
+    {!example && <ReadingGuide story={story} />}
+    {!!contextTopics.length && <details className={styles.moreContext} open data-reading-section="뉴스의 맥락">
       <summary>
         <span className={styles.contextSummaryText}>
           <strong>이 뉴스의 맥락</strong>
@@ -364,16 +370,18 @@ function ReceivedStory({ story, dateLabel, date, position, total, scope, publicH
         <StorySection label="앞으로 확인할 점" paragraphs={watch} />
       </div>
     </details>}
+    <PreviousCoverage story={story} date={date} />
     <ReceivedPhoto story={story} />
     <ClaimDetails label="근거 확인" story={story} supplemental={supplemental} />
     <footer className={styles.articleFooter}>
       {!!sources.length && <section aria-labelledby="received-sources">
-        <h2 id="received-sources" tabIndex={-1} ref={sourcesHeading}>원문과 출처</h2>
+        <h2 id="received-sources" data-reading-section="원문과 출처" tabIndex={-1} ref={sourcesHeading}>원문과 출처</h2>
         <ul>{sources.map(({ href, publisher, publishedAt, primary }, index) => <li key={index}>
           <a className={styles.sourceLink} href={href} target="_blank" rel="noopener noreferrer">
             <span>{publisher || "원문 기사"}<SourceRole cited={cited} url={href} />{primary && <small className={styles.sourceType}>1차 자료</small>}</span>
             <span className={styles.sourceMeta}><SourcePublication value={publishedAt} /><ArrowUpRight size={16} aria-hidden="true" /></span>
           </a>
+          <SourceSentences cited={cited} url={href} publisher={publisher} />
         </li>)}</ul>
       </section>}
       {canReport && <Link className={styles.textAction} href={publicHref} prefetch={false}>
@@ -392,7 +400,7 @@ function StorySection({ label, paragraphs }: { label: string; paragraphs: string
 
 function ReceivedPhoto({ story, className }: { story: Story; className?: string }) {
   const [failed, setFailed] = useState(false);
-  const href = safeNewsUrl(story.imageUrl);
+  const href = articleImage(story);
   if (!href || failed) return null;
   return <figure className={[styles.photo, className].filter(Boolean).join(" ")} data-news-photo>
     {/* eslint-disable-next-line @next/next/no-img-element */}

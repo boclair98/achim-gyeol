@@ -48,6 +48,59 @@ async function readArticle(page: Page, row: Locator) {
 }
 
 for (const reader of readers) {
+  test(`${reader.name}에서 목차로 문장 근거와 해설을 오가고 원문별 인용을 확인한다`, async ({ page }) => {
+    const first = "원·달러 환율이 하락했다.";
+    const second = "오후 거래에서도 하락세가 이어졌다.";
+    const row = await openList(page, reader, {
+      title: "원·달러 환율 하락", category: "금융", summary: first + " " + second,
+      claims: [{ statement: first, sources }, { statement: second, sources: [sources[1]] }],
+      uncertainty: "내일 환율은 알 수 없다.",
+    });
+    const article = await readArticle(page, row);
+    await expect(article).toBeFocused();
+    const url = page.url();
+    const outline = page.getByRole("navigation", { name: "기사 목차" });
+    const trigger = page.getByRole("button", { name: "목차", exact: true });
+    const compact = page.viewportSize()!.width < 1200;
+    if (compact) {
+      await trigger.click();
+      await page.keyboard.press("Escape");
+      await expect(trigger).toBeFocused();
+      await expect(outline).toBeHidden();
+      await trigger.press("Enter");
+      await expect(outline).toBeVisible();
+      await outline.getByRole("button").first().press("Escape");
+      await expect(trigger).toBeFocused();
+      await expect(outline).toBeHidden();
+      await trigger.press("Space");
+    }
+    await outline.getByRole("button", { name: "문장별 근거" }).press("Enter");
+    const summary = article.locator("details > summary").filter({ hasText: /근거 확인|근거와 출처/ });
+    await expect(summary).toBeFocused();
+    await expect(summary).toBeInViewport();
+    await expect(article.locator("details[open] ol")).toContainText(second);
+    if (compact) await trigger.click();
+    await outline.getByRole("button", { name: "원문과 출처" }).click();
+    const heading = article.getByRole("heading", { name: "원문과 출처" });
+    await expect(heading).toBeFocused();
+    const firstSource = article.locator("footer details").first();
+    await firstSource.locator("summary").press("Enter");
+    await expect(firstSource.getByRole("listitem")).toHaveCount(1);
+    await expect(firstSource).toContainText(first);
+    await expect(firstSource).not.toContainText(second);
+    if (compact) await trigger.click();
+    await outline.getByRole("button", { name: /원화 가치/ }).click();
+    await expect(article.getByRole("complementary", { name: "기사 해설" })).toBeFocused();
+    await expect(article.getByRole("link", { name: /한국은행 설명/ })).toBeInViewport();
+    await expect(page).toHaveURL(url);
+    if (compact) await trigger.click();
+    await outline.getByRole("button", { name: "기사 처음" }).click();
+    await expect(article).toBeFocused();
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+    await page.getByRole("link", { name: /^(뉴스|기사) 목록$/ }).click();
+    await expect(row).toBeFocused();
+  });
+
   test(`${reader.name}에서 교통비 기준과 상한이 각각 확인될 때만 예시와 원문 역할을 표시한다`, async ({ page }) => {
     const condition = "시민의 월 대중교통비가 4만 5000원을 넘으면 초과 이용액을 환급한다.";
     const cap = "추가 환급액은 월 최대 1만 원이다.";

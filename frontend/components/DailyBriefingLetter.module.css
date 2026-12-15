@@ -154,10 +154,10 @@
 .moreRow button span { color: var(--muted); font-size: 14px; font-weight: 600; }
 .moreRow button:hover, .noResults button:hover { background: var(--highlight); }
 
-.reader { max-width: 680px; width: calc(100% - 2 * var(--gutter)); margin-inline: auto; padding-block: 8px 28px; }
-.readerBar { display: flex; justify-content: space-between; align-items: center; gap: 6px 10px; flex-wrap: wrap; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.reader { max-width: 680px; width: calc(100% - 2 * var(--gutter)); margin-inline: auto; padding-block: 0 28px; }
+.readerBar { display: flex; justify-content: flex-start; align-items: center; gap: 6px 10px; flex-wrap: wrap; padding-block: 8px; border-bottom: 1px solid var(--line); }
 .app a.backToIndex { display: inline-flex; align-items: center; min-height: 44px; gap: 7px; text-decoration: none; font-weight: 700; font-size: 15px; }
-.fontControls { display: flex; flex: none; gap: 2px; }
+.fontControls { display: flex; margin-left: auto; flex: none; gap: 2px; }
 .fontControls button { min-width: 44px; min-height: 44px; border: 0; border-radius: 12px; color: var(--muted); }
 .fontControls button:first-child { font-size: 14px; }
 .fontControls button:last-child { font-size: 19px; }
@@ -196,7 +196,8 @@
 .storyFooter { margin-top: 28px; display: flex; flex-wrap: wrap; align-items: start; gap: 0 16px; border-top: 1px solid var(--line); padding-top: 6px; }
 .sources { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; }
 .sources a, .returnLink { min-height: 44px; padding: 10px 0; font-size: 15px; font-weight: 600; text-decoration: underline; line-height: 24px; }
-.sources a { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; text-decoration: none; border-bottom: 1px solid var(--line); }
+.sources a { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; text-decoration: none; }
+.sources > div { border-bottom: 1px solid var(--line); }
 .sources a span { font-size: 15px; text-decoration: underline; }
 .sources a time { margin-left: auto; }
 .storyActions { display: flex; flex-wrap: wrap; align-items: start; gap: 4px 16px; margin-top: 8px; }

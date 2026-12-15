@@ -413,8 +413,12 @@
   .articleByline { font-size: 14px; }
   .articleMeta { font-size: 14px; gap: 4px 8px; }
 }
+@media (max-width: 379px) {
+  .readingBar > .textAction svg { display: none; }
+  .readingBar > .textAction { justify-content: center; min-width: 44px; }
+}
 @media (max-width: 359px) {
-  .mastheadLinks svg { display: none; }
+  .mastheadLinks svg, .listPrefix { display: none; }
   .rowHeading:has(.thumbnail) { grid-template-columns: minmax(0, 1fr) 68px; }
   .sectionPicker select { font-size: 14px; padding-left: 8px; }
   .nextQuick { padding-inline: 2px; }

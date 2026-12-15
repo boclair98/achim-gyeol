@@ -3,8 +3,8 @@
 import { useMemo, useRef, useState, type MouseEventHandler } from 'react';
 import { ArrowDown, ArrowRight, Check, ChevronRight, Search, X } from 'lucide-react';
 import { briefingCategoryOrder, type Briefing, type Story } from '@/lib/briefing';
-import { confirmationLabel, defaultEditionView, editionPageSize, editionSourceCount, filterEditionStories, koreaToday, safeNewsUrl, type EditionView } from '@/lib/daily-letter';
-import { articlePreview } from './StoryNotes';
+import { confirmationLabel, defaultEditionView, editionPageSize, editionSourceCount, filterEditionStories, koreaToday, type EditionView } from '@/lib/daily-letter';
+import { articleImage, articlePreview } from './StoryNotes';
 import styles from './DailyBriefingLetter.module.css';
 
 type IndexProps = {
@@ -148,7 +148,7 @@ function ArticleMeta({ story, isRead }: { story: Story; isRead?: boolean }) {
 }
 
 function NewsThumbnail({ story, feature = false }: { story: Story; feature?: boolean }) {
-  const href = safeNewsUrl(story.imageUrl);
+  const href = articleImage(story);
   const [failed, setFailed] = useState<string | null>(null);
   if (!href || failed === href) return null;
   return <figure className={feature ? styles.featurePhoto : styles.thumbnail}>
