@@ -307,10 +307,40 @@ function repeatsLaunch(text: string, opening: string, headline: string, points: 
   return costs.includes(cost) && points[0].includes(action) && points[1].includes(benefitType);
 }
 
+const exchangeHeadline = /^([가-힣]+)·([가-힣]+), 개전 후 최대 규모 포로 교환 시작$/u;
+
+// Remove only the list excerpt, never the complete published sentences.
+// Compare the actual words (including units and particles) after removing
+// a known attribution or market context, not a bag of keywords or digits.
+function repeatedExcerpt(short: string, full: string, headline: string) {
+  if (short.length < 16 || isCaveat(short) || !full.endsWith(".")) return false;
+  const share = /^(지난해|올해) (전체 가구의 \d+(?:\.\d+)?%)를 차지했다\.$/u.exec(short);
+  if (share && /(?:^|\s)1인 가구(?:\s|,|$)/u.test(headline)) {
+    return full.startsWith(share[1] + " 국내 1인 가구는 " + share[2] + "인 ") && full.endsWith("가구로 집계됐다.");
+  }
+  // A two-clause lead can recap both the exchange announced in the
+  // headline and the still undisclosed count in the longer statement.
+  if (exchangeHeadline.test(headline) && short === "양국이 전쟁포로 교환에 착수했으며, 현재 억류 인원은 공개하지 않았다.") {
+    return full === "양측은 아직 상대국에 억류된 전쟁포로의 정확한 인원은 공개하지 않았다.";
+  }
+  if (full.endsWith(" " + short)) {
+    const speaker = full.slice(0, -short.length).trim();
+    return /^[가-힣]{2,5} (?:한국은행 |한은 )?(?:총재|대통령|장관|위원장|대표)(?:은|는|이|가)$/u.test(speaker);
+  }
+  if (!/^\d{1,2}일 서울 외환시장에서 원·달러 환율은 /u.test(full)) return false;
+  const quote = full.replace(" 서울 외환시장에서 원·달러 환율은 ", " ")
+    .replace(/ 기준 전 거래일보다 [\d,.]+원 (?:오른|내린) 달러당 /u, " 기준 달러당 ");
+  return short === quote;
+}
+
 // Headlines about a resumption often package the elapsed time and the
 // event together. Compare only those two grammatical forms against the title.
 function headlineRecaps(headline: string) {
   const clauses = headline.split(/…+|\.{3,}|\s+—\s+/u).map(part => part.trim()).filter(Boolean);
+  const exchange = exchangeHeadline.exec(headline);
+  if (exchange) {
+    clauses.push(exchange[1] + "와 " + exchange[2] + "가 전쟁 발발 이후 최대 규모의 포로 교환을 시작했다.");
+  }
   const elapsed = /\d+\s*(?:년|개월|일|주)\s*만에\s+/u;
   for (const clause of [...clauses]) {
     if (elapsed.test(clause) && / 재개$/u.test(clause)) {
@@ -331,7 +361,11 @@ export function composeReceivedReading(story: Story) {
     return false;
   });
   const summary = corrected ? published : partition(published);
-  const lead = corrected ? [] : partition(sentences(story.oneLineSummary));
+  const excerpts = corrected ? [] : partition(sentences(story.oneLineSummary));
+  const checkExcerpts = excerpts.length && summary.length >= 2 &&
+    ["VERIFIED", "DEVELOPING"].includes(story.verificationStatus);
+  const supported = checkExcerpts ? corroboratedStatements(story).filter(text => summary.includes(text)) : [];
+  const lead = excerpts.filter(short => !supported.some(full => repeatedExcerpt(short, full, headline)));
   // Older corrections only replaced summary. An unchanged lead lets us keep
   // non-numeric context, but figures must come from the corrected text itself.
   const currentLead = summary.includes(story.oneLineSummary?.trim() ?? "");

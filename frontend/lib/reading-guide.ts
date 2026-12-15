@@ -11,6 +11,30 @@ export function explainHeadline(story: Story) {
     heading: "전액 환급이면 탈 때도 무료인가요?",
     text: "환급은 먼저 낸 요금을 돌려받는다는 뜻이에요. ‘전액’은 지원 대상인 요금 전체를 가리켜요. 어떤 교통수단과 이용자가 대상인지 함께 살펴보세요.",
   };
+  if (["VERIFIED", "DEVELOPING"].includes(story.verificationStatus)) {
+    const { title, summary } = story;
+    if (/포로 교환/u.test(title) && /개전 이후.{0,30}귀환한 포로/u.test(summary)) return {
+      heading: "귀환한 포로 수는 언제부터 센 건가요?",
+      text: "‘개전 이후’는 전쟁이 시작된 때부터라는 뜻이에요. 그동안 돌아온 사람을 모두 합친 수와 이번 교환으로 돌아오는 인원을 구분해서 읽어야 해요.",
+    };
+    if (/수능/u.test(title) && /절대평가/u.test(title) && /서·?논술형/u.test(title) && /검토/u.test(title) && /도입하는 방안을 검토하고 있다\./u.test(summary)) return {
+      heading: "절대평가와 서·논술형은 어떻게 다른가요?",
+      text: "절대평가는 미리 정한 기준에 따라 성적을 매기는 방식이에요. 서·논술형은 수험생이 답이나 생각을 글로 써내는 문제 형식이에요. 기사에서는 두 가지를 검토 중이라고 설명해요.",
+    };
+    if (/EU 회원국/u.test(title) && /승인/u.test(title) &&
+        /EU 집행위원회의 최종 채택 절차가 완료되면 .{1,24}사용할 수 있다\./u.test(summary)) return {
+      heading: "회원국 승인만으로 바로 쓸 수 있나요?",
+      text: "이 기사에서 회원국이 승인한 단계와 EU 집행위원회가 최종 채택하는 단계를 구분해 보세요. 모든 회원국에서 쓸 수 있다는 설명에는 최종 채택을 마쳐야 한다는 조건이 붙어요.",
+    };
+    if (/이자 감면/u.test(title) && /초과 대출이자 상당액을 원금에서 감면한다\./u.test(summary)) return {
+      heading: "이자를 기준으로 계산하는데 왜 원금이 줄어드나요?",
+      text: "기준을 넘는 이자를 바탕으로 지원액을 계산하고, 그 금액만큼 갚을 원금을 줄여 주는 방식이에요. 실제로 얼마가 줄어드는지는 대출별 지원 요건과 감면 한도, 적용 기간에 따라 달라져요.",
+    };
+    if (/전월세/u.test(title) && /전월세 가격도 지난해보다 가파르게 상승했다\./u.test(summary)) return {
+      heading: "‘가파르게 올랐다’는 말로 상승 폭을 알 수 있나요?",
+      text: "지난해와 비교해 가격이 오르는 속도가 빨라졌다는 뜻이에요. 얼마나 더 올랐는지 비교하려면 두 해의 같은 기간 상승률을 함께 봐야 해요.",
+    };
+  }
   const lowerBound = story.title.match(/최소\s*[\d,]+(?:만\s*[\d,]*)?명(?=\s*(?:사망|부상|실종|대피))/u)?.[0];
   if (lowerBound) return {
     heading: "‘최소’는 어떤 뜻인가요?",

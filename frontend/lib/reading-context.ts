@@ -25,10 +25,20 @@ export function readerQuestion(story: Story): ReaderQuestion | null {
   }
   if (economy && /원\s*[·/・-]?\s*(?:달러|엔)\s*환율/u.test(title)) {
     return {
-      heading: "환율이 내리면 원화 가치는 왜 오를까요?",
-      answer: "원·달러 환율은 1달러를 사는 데 필요한 원화 금액이에요. 환율이 내리면 같은 1달러를 더 적은 원화로 살 수 있어요. 원·엔 환율을 읽을 때는 비교하는 통화가 엔화로 바뀌어요.",
+      heading: "환율과 원화 가치는 왜 반대로 움직일까요?",
+      answer: title.includes("달러")
+        ? "원·달러 환율이 오르면 같은 1달러를 사는 데 원화가 더 많이 필요해요. 그만큼 달러에 비해 원화 가치가 떨어진 거예요. 환율이 내리면 더 적은 원화로 1달러를 살 수 있어요."
+        : "원·엔 환율이 오르면 같은 금액의 엔화를 사는 데 원화가 더 많이 필요해요. 엔화에 비해 원화 가치가 떨어진 거예요. 환율이 내리면 원화 가치는 올라가요.",
       publisher: "한국은행",
       url: "https://www.bok.or.kr/portal/bbs/B0000273/view.do?menuNo=700805&nttId=10056517",
+    };
+  }
+  if (economy && /금통위|금융통화위원회/u.test(title) && /소수\s*의견/u.test(title)) {
+    return {
+      heading: "소수의견만으로 기준금리 결정을 알 수 있나요?",
+      answer: "소수의견은 일부 위원이 지지한 안이에요. 금융통화위원회는 위원 5명 이상이 참석하고 참석자의 절반 넘게 찬성해야 안건을 의결해요. 실제 금리가 어떻게 바뀌었는지는 의결 결과를 따로 봐야 해요.",
+      publisher: "한국은행",
+      url: "https://www.bok.or.kr/portal/main/contents.do?menuNo=200180",
     };
   }
   if (economy && /금리|성장률|물가상승률/u.test(title) && /%\s*(?:포인트|p\b)|퍼센트포인트/iu.test(title + " " + story.summary)) {
@@ -39,7 +49,36 @@ export function readerQuestion(story: Story): ReaderQuestion | null {
       url: "https://ec.europa.eu/eurostat/statistics-explained/SEPDF/cache/42722.pdf",
     };
   }
-  if (["국제", "경제", "정책"].includes(category) && /(?:\bG20|주요\s*20개국).{0,20}(?:정상회의|정상회담|회동|참석|초청)/iu.test(title)) {
+  if (economy && /한국은행|한은/u.test(title) && /물가/u.test(title) &&
+      /(?:물가안정목표(?:인)?\s*2%|물가가\s*2%에\s*수렴)/u.test(story.summary)) {
+    return {
+      heading: "물가 상승률이 2%로 낮아지면 물건값도 내릴까요?",
+      answer: "한국은행의 물가안정목표는 소비자물가를 지난해 같은 시기와 비교한 상승률이에요. 2%라면 물가가 1년 전보다 2% 높은 수준이에요. 상승률이 낮아져도 물가는 계속 오를 수 있어요.",
+      publisher: "한국은행",
+      url: "https://www.bok.or.kr/portal/main/contents.do?menuNo=200291",
+    };
+  }
+  if (["사회", "생활", "경제"].includes(category) && /1인\s*가구/u.test(title) &&
+      /전체\s*(?:일반)?가구의\s*[\d.]+%/u.test(story.summary)) {
+    return {
+      heading: "혼자 사는 사람이 전체 인구에서 차지하는 비율인가요?",
+      answer: "여기서는 가구 수를 기준으로 계산해요. 혼자 사는 집도 네 명이 함께 사는 집도 한 가구씩 세요. 전체 인구 중 혼자 사는 사람의 비율을 구하려면 사람 수를 기준으로 다시 계산해야 해요.",
+      publisher: "국가지표체계",
+      url: "https://www.index.go.kr/unify/idx-info.do?idxCd=5065",
+    };
+  }
+  if (["테크", "과학", "경제"].includes(category) && /(?:\bAI\b|인공지능)/iu.test(title) &&
+      /피지컬\s*AI\b/iu.test(title + " " + story.summary)) {
+    return {
+      heading: "피지컬 AI는 어떤 일을 하나요?",
+      answer: "로봇처럼 실제 공간에서 움직이는 기계가 주변을 파악하고 다음 동작을 정하도록 돕는 인공지능이에요. 예를 들어 로봇이 카메라로 물건의 위치를 보고 팔을 어디로 뻗을지 정할 때 쓰여요.",
+      publisher: "엔비디아",
+      url: "https://www.nvidia.com/ko-kr/glossary/generative-physical-ai/",
+    };
+  }
+  const summit = /(?:\bG20|주요\s*20개국).{0,20}(?:정상회의|정상회담|회동|참석|초청)/iu;
+  if (["국제", "경제", "정책"].includes(category) && /(?:\bG20|주요\s*20개국)/iu.test(title) &&
+      (summit.test(title) || summit.test(story.summary))) {
     return {
       heading: "G20에는 누가 참여하나요?",
       answer: "세계 주요 경제권이 함께 현안을 논의하는 협의체예요. 한국을 포함한 19개 나라에 유럽연합(EU)과 아프리카연합(AU)이 함께해요. 회원 명단과 개별 회의의 실제 참석자는 다를 수 있어요.",

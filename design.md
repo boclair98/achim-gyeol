@@ -1,5 +1,15 @@
 # OpenUI Design Plan
 
+## 2026-12-16 · 당일 발행판에서 요약과 해설 구분
+
+- 자정 이후에 공개된 [수신판 환율](https://morningnews.coders.kr/briefing/delivery/?date=2026-12-16#news-4111)과 [공개판 포로 교환](https://morningnews.coders.kr/briefing/?date=2026-12-16#news-4106)을 390·1440px에서 다시 열었다. 환율의 시각과 금액이 바로 두 번 나왔고 상승 기사에 하락에만 맞춘 질문이 붙었다. 포로 교환도 제목과 발발 이후 최대 규모라는 첫 문장이 겹쳤다. 발행 문장을 짜깁기하거나 숫자가 같다는 이유로 합치지 않는다.
+- 같은 날 [토스피드](https://toss.im/tossfeed/article/findyoursafezone-4c)의 도입 설명과 [WIRED](https://www.wired.com/)의 제목 다음 정보 순서를 다시 확인했다. [참고 모음](https://github.com/VoltAgent/awesome-design-md)과 [Al Jazeera 원문](https://raw.githubusercontent.com/VoltAgent/awesome-design-md/main/design-md/aljazeera/DESIGN.md)의 제목·보충 정보 분리만 유지한다. 표지 사진 확대나 색 변경 없이 아래 목차·본문·링크 규격을 그대로 쓴다.
+- 두 판에 공통인 received-reading에서 근거를 확인할 수 있는 더 긴 문장과 명확히 중복되는 짧은 요약을 덜어낸다. 검토·부정·다른 값이나 조건, 정정 본문, 서로 다른 사람을 섣불리 합치지 않는다. 수치 경고가 붙은 누적 수는 핵심으로 올리지 않는다. 발행 DB와 인용 문장·원문 링크는 그대로 둔다.
+- 첫 모바일 대조에서 환율의 중복은 사라졌지만 1인 가구 비중과 억류 인원 비공개가 두 줄에 반복됐다. 가구 비율은 연도·모집단·비율·제목의 가구 유형까지 일치하는 경우만 합친다. 포로 교환은 제목의 시작 소식과 본문의 미공개 범위가 모두 맞아야 한다. 귀환자 누계, 교환 규모, 억류 인원을 서로 대체하지 않는다.
+- reading-context에서 [원화 가치](https://www.bok.or.kr/portal/bbs/B0000273/view.do?menuNo=700805&nttId=10056517)와 [물가 목표](https://www.bok.or.kr/portal/main/contents.do?menuNo=200291), [통화정책 의결](https://www.bok.or.kr/portal/main/contents.do?menuNo=200180), [1인 가구의 분모](https://www.index.go.kr/unify/idx-info.do?idxCd=5065), [피지컬 AI](https://www.nvidia.com/ko-kr/glossary/generative-physical-ai/)를 질문으로 푼다. reading-guide에서 기사에 명시된 누적 기간·검토와 결정·승인 조건을 구분한다. 한국은행 등의 용어 자료는 새 사건의 근거로 세지 않는다.
+- 16일 12건의 제목·문장 근거 25개·원문 45개를 수신·공개 화면에서 대조한다. 두 환율 방향, 대상과 숫자가 다른 반례, 전날 교통비·정정, 모바일·PC 키보드와 목록 복귀, 오류·저장·빈 상태를 함께 확인한다. 새로 발송하거나 재발행하지 않는다.
+- 재검증 결과는 정적 빌드·린트·타입 검사 통과, 단위 82건과 세 브라우저 환경의 기사 정확성 42건 통과다. 360·390·768·1440px에서 실제 발행 자료를 사용해 12건 모두 해설이 보이고 직접 주소와 목록 진입에서 제목이 가려지지 않으며, 원문과 인용이 그대로인 것을 확인했다. 1인 가구 비율과 환율 종가는 한 번씩 표시되고 비공개 인원과 누적 귀환자 수가 구분된다. 테스트용 캡처는 임시 폴더의 current17과 direct17이다.
+
 ## 2026-12-16 · 기사에서 내 질문에 답을 찾는 과정
 
 ### 어디에서 막혔나

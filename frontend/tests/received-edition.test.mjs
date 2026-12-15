@@ -22,6 +22,78 @@ test("기사 질문은 같은 분야·주제에서만 보이고 정정이나 출
   }
 });
 
+test("상승·하락과 비교 통화, 통계의 기준을 구분해 풀이한다", () => {
+  const question = (category, title, summary = "") => readerQuestion({ category, title, summary, verificationStatus: "VERIFIED" });
+  for (const movement of ["상승", "하락"]) {
+    const fx = question("금융", "원·달러 환율 " + movement);
+    assert.match(fx.heading, /원화 가치/);
+    assert.match(fx.answer, /오르면.*더 많이.*내리면.*더 적은/);
+    assert.doesNotMatch(fx.answer, /엔화/);
+  }
+  assert.doesNotMatch(question("금융", "원·엔 환율 상승").answer, /달러/);
+  assert.match(question("경제", "한은 물가 전망", "물가안정목표인 2%를 웃돈다.").answer, /지난해 같은 시기/);
+  assert.equal(question("경제", "한국은행 생활물가", "개별 품목이 2% 올랐다."), null);
+  assert.match(question("경제", "금통위 금리 소수의견").answer, /의결 결과/);
+  assert.match(question("사회", "1인 가구 비율", "전체 가구의 30%다.").answer, /가구 수/);
+  assert.equal(question("사회", "1인 가구 설문", "전체 응답자의 30%다."), null);
+  assert.match(question("테크", "AI 연구", "피지컬 AI 분야를 키운다.").answer, /로봇/);
+  assert.equal(question("테크", "AI 연구", "AI 데이터센터를 짓는다."), null);
+  assert.match(question("국제", "G20서 관세 논의", "G20 정상회의에서 논의했다.").answer, /회원 명단/);
+  assert.equal(question("국제", "다른 회의 소식", "G20 정상회의에서도 논의했다."), null);
+});
+
+test("더 긴 환율 문장이 같은 시각·가격을 포함하고 두 매체가 인용될 때만 짧은 반복을 줄인다", () => {
+  const sources = [{ publisher: "일간", url: "https://a.example/" }, { publisher: "경제", url: "https://b.example/" }];
+  const oneLineSummary = "15일 오후 3시 30분 기준 달러당 1,344.4원을 기록했다.";
+  const full = "15일 서울 외환시장에서 원·달러 환율은 오후 3시 30분 기준 전 거래일보다 22.1원 오른 달러당 1,344.4원을 기록했다.";
+  const other = "장중 1,345.0원까지 올랐다.";
+  const story = { title: "원·달러 환율 상승", oneLineSummary, summary: full + " " + other,
+    verificationStatus: "VERIFIED", claims: [full, other].map(statement => ({ statement, sources })) };
+  const body = update => {
+    const { keyPoints, explanation, rest } = composeReceivedReading({ ...story, ...update });
+    return [...keyPoints, ...explanation, ...rest];
+  };
+  assert.deepEqual(body({}), [full, other]);
+  for (const [from, to] of [["15일", "14일"], ["30분", "15분"], ["달러당", "100엔당"], ["1,344", "1,345"], ["기록했다", "기록하지 않았다"]]) {
+    const different = oneLineSummary.replace(from, to);
+    assert.ok(body({ oneLineSummary: different }).includes(different));
+  }
+  assert.ok(body({ claims: [{ statement: full, sources: [sources[0]] }] }).includes(oneLineSummary));
+  assert.ok(body({ verificationStatus: "CONFLICTING" }).includes(oneLineSummary));
+  assert.ok(body({ summary: full.replace("오른", "내린") + " " + other }).includes(oneLineSummary));
+  const quote = "물가가 목표에 수렴할 때까지 대응하겠다고 말했다.";
+  const attributed = "홍길동 한국은행 총재는 " + quote;
+  assert.deepEqual(body({ oneLineSummary: quote, summary: attributed + " " + other,
+    claims: [attributed, other].map(statement => ({ statement, sources })) }), [attributed, other]);
+});
+
+test("가구 비중은 기준 시점과 모집단이 같을 때만 합친다", () => {
+  const sources = [{ url: "https://a.example/" }, { url: "https://b.example/" }];
+  const full = "지난해 국내 1인 가구는 전체 가구의 30%인 600만 가구로 집계됐다.";
+  const story = { title: "국내 1인 가구 역대 최다", summary: full + " 올해 조사는 진행 중이다.",
+    verificationStatus: "VERIFIED", claims: [{ statement: full, sources }] };
+  const lead = "지난해 전체 가구의 30%를 차지했다.";
+  assert.deepEqual(composeReceivedReading({ ...story, oneLineSummary: lead }).keyPoints, [full]);
+  for (const oneLineSummary of [lead.replace("지난해", "올해"), lead.replace("전체", "서울"), lead.replace("30%", "31%")]) {
+    assert.ok(composeReceivedReading({ ...story, oneLineSummary }).keyPoints.includes(oneLineSummary));
+  }
+});
+
+test("누적 귀환과 이번 교환, 승인과 채택을 구별하며 정정이나 단독 보도에는 해석을 덧붙이지 않는다", () => {
+  const story = { title: "러시아·우크라이나, 개전 후 최대 규모 포로 교환 시작", verificationStatus: "DEVELOPING",
+    summary: "러시아와 우크라이나가 전쟁 발발 이후 최대 규모의 포로 교환을 시작했다. 개전 이후 귀환한 포로는 모두 100명이다." };
+  assert.match(explainHeadline(story).text, /이번 교환/);
+  assert.deepEqual(composeReceivedReading(story).keyPoints, ["개전 이후 귀환한 포로는 모두 100명이다."]);
+  const eu = { title: "EU 회원국 승인", verificationStatus: "DEVELOPING",
+    summary: "EU 집행위원회의 최종 채택 절차가 완료되면 모든 회원국에서 사용할 수 있다." };
+  assert.match(explainHeadline(eu).text, /조건/);
+  assert.equal(explainHeadline({ ...eu, summary: "최종 채택을 마쳤다." }), null);
+  for (const update of [{ corrections: [{}] }, { verificationStatus: "SINGLE_SOURCE" }, { verificationStatus: "CONFLICTING" }]) {
+    assert.equal(explainHeadline({ ...story, ...update }), null);
+    assert.equal(explainHeadline({ ...eu, ...update }), null);
+  }
+});
+
 test("이전 보도는 현재 발행일·기사·원문이 모두 맞을 때만 시간순으로 연결한다", () => {
   const story = {
     id: 4000, title: "국회, 조희대 대법원장 탄핵소추안 가결", verificationStatus: "VERIFIED",
