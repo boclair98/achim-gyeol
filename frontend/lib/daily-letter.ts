@@ -50,7 +50,17 @@ export function cachedLiveBriefing(value: string | null): Briefing | null {
 }
 
 export function storyLead(story: Story): string {
-  return story.oneLineSummary?.trim() || story.summary.trim().split(/(?<=[.!?。])\s+/)[0] || story.title;
+  const lead = story.corrections?.length ? '' : story.oneLineSummary?.trim();
+  return lead || story.summary.trim().split(/(?<=[.!?。])\s+/)[0] || story.title;
+}
+
+export function confirmationLabel(story: Story) {
+  switch (story.verificationStatus) {
+    case 'CONFLICTING': return '출처 내용 다름';
+    case 'SINGLE_SOURCE': return '원문 한 곳';
+    case 'DEVELOPING': return '추가 확인 중';
+    default: return null;
+  }
 }
 
 export function distinctText(value?: string | null, ...others: Array<string | null | undefined>): boolean {
@@ -83,7 +93,7 @@ export function filterEditionStories(stories: readonly Story[], view: Pick<Editi
   const matches = stories.filter(story => {
     if (view.category && story.category !== view.category) return false;
     if (!tokens.length) return true;
-    const content = normalize([story.title, story.category, story.oneLineSummary, story.summary].join(' '));
+    const content = normalize([story.title, story.category, storyLead(story), story.summary].join(' '));
     return tokens.every(token => content.includes(token));
   });
   return view.order === 'sources'

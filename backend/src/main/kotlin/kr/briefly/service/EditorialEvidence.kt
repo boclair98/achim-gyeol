@@ -103,7 +103,7 @@ private fun figures(text: String): Set<Figure> {
 }
 
 /**
- * A second check of headline numbers only, not a substitute for reporting.
+ * A second check of reported numbers, not a substitute for reporting.
  * A number must be attached to a fact with matching snippets from two outlets.
  * An omitted snippet means inconclusive, never that the figure is false.
  */
@@ -112,8 +112,14 @@ internal fun headlineHasUnconfirmedFigure(
     lead: String,
     facts: List<CitedFact>,
     articles: List<CollectedArticle>,
+): Boolean = hasUnconfirmedFigure(listOf(title, lead), facts, articles)
+
+internal fun hasUnconfirmedFigure(
+    passages: List<String>,
+    facts: List<CitedFact>,
+    articles: List<CollectedArticle>,
 ): Boolean {
-    val targets = figures(title) + figures(lead)
+    val targets = passages.flatMapTo(mutableSetOf(), ::figures)
     if (targets.isEmpty()) return false
     val figuresByFact = facts.map { fact -> figures(fact.statement) to fact.sourceIndexes }
     val figuresByArticle = articles.map { figures("${it.title}\n${it.description}") }
@@ -130,4 +136,23 @@ internal fun headlineHasUnconfirmedFigure(
                 .distinct().take(2).count() < 2
         }
     }
+}
+
+private const val CAUTION_LIMIT = 600
+private const val FIGURE_CAUTION = "일부 수치는 두 출처에서 값·단위·범위 표현까지 일치하는지 확인하지 못했어요."
+private const val MORE_DETAILS = "자세한 내용은 원문에서 확인해 주세요."
+private val endOfSentence = Regex("""[.!?。！？](?=\s|$)""")
+
+internal fun evidenceCaution(original: String?, figureNeedsReview: Boolean): String? {
+    val note = original.orEmpty().trim()
+    val required = if (figureNeedsReview) FIGURE_CAUTION else ""
+    val detail = if (figureNeedsReview) note.removeSuffix(FIGURE_CAUTION).trim() else note
+    val full = "$detail $required".trim()
+    if (full.length <= CAUTION_LIMIT) return full.ifBlank { null }
+
+    // Keep whole sentences. Cutting off a limit, exception or negation can invert the meaning.
+    val suffix = "$MORE_DETAILS $required".trim()
+    val available = CAUTION_LIMIT - suffix.length - 1
+    val end = endOfSentence.findAll(detail).takeWhile { it.range.last < available }.lastOrNull()
+    return if (end == null) suffix else "${detail.take(end.range.last + 1)} $suffix"
 }

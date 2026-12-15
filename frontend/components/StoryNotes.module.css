@@ -1,0 +1,54 @@
+.guide, .evidence {
+  margin-block: clamp(20px, 3vw, 28px);
+  font-size: var(--read-size, var(--letter-prose, 17px));
+  line-height: 1.74;
+  color: var(--ink);
+}
+.guide div + div { margin-top: 20px; }
+.guide > div > h2, .evidence > section > h2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 6px;
+  color: var(--action);
+  font-size: 1.08em;
+  line-height: 1.45;
+  letter-spacing: -.025em;
+  font-weight: 700;
+}
+.guide svg, .evidence svg { flex: none; }
+.guide p, .evidence p { margin: 0; text-wrap: pretty; }
+.guide a, .evidence a {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 4px;
+  color: var(--action);
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-color: #64b798;
+}
+.guide a:hover, .evidence a:hover { text-decoration-color: currentColor; }
+.evidence { border-block: 1px solid var(--achim-border); }
+.evidence > summary {
+  display: flex;
+  min-height: 52px;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--action);
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+}
+.evidence summary::-webkit-details-marker { display: none; }
+.evidence[open] summary svg { transform: rotate(180deg); }
+.evidence .caption { font-size: 15px; color: var(--muted); margin-bottom: 12px; }
+.evidence ol { margin: 0; padding-left: 1.4em; list-style-type: decimal; }
+.evidence li { padding-block: 12px 6px; border-top: 1px solid var(--achim-border); }
+.evidence li::marker { font-weight: 700; color: var(--action); }
+.evidence li > div { display: flex; flex-wrap: wrap; column-gap: 18px; }
+.evidence > section { padding-block: 14px 18px; }
+.date { display: inline-block; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }

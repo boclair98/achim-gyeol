@@ -5,7 +5,9 @@ import Link from 'next/link';
 import { ArrowLeft, ArrowRight, Bell, CalendarDays, Flag, Mail, RefreshCw, Share2, ThumbsDown, ThumbsUp } from 'lucide-react';
 import type { Briefing, Story, StoryInterest } from '@/lib/briefing';
 import { deviceHeaders } from '@/lib/device';
-import { cachedLiveBriefing, defaultEditionView, distinctText, editionSourceCount, filterEditionStories, fragmentStoryId, koreaToday, lastLiveBriefingKey, parseLiveBriefing, safeNewsUrl, storyLead, validEditionDate } from '@/lib/daily-letter';
+import { cachedLiveBriefing, confirmationLabel, defaultEditionView, editionSourceCount, filterEditionStories, fragmentStoryId, koreaToday, lastLiveBriefingKey, parseLiveBriefing, safeNewsUrl, validEditionDate } from '@/lib/daily-letter';
+import { composeReceivedReading } from '@/lib/received-reading';
+import { ClaimDetails, ReadingGuide, SourcePublication } from './StoryNotes';
 import { NewsEditionIndex } from './NewsEditionIndex';
 import styles from './DailyBriefingLetter.module.css';
 
@@ -104,13 +106,13 @@ export function DailyBriefingLetter() {
     <a className={styles.skip} href="#daily-letter">뉴스 본문으로 바로가기</a>
     <header className={styles.masthead}>
       <div className={styles.toolbar}>
-        <Link href="/" className={styles.brand} aria-label="아침결 홈">
+        <Link href="/" prefetch={false} className={styles.brand} aria-label="아침결 홈">
           <span className={styles.brandMark} aria-hidden="true"><Mail size={16} strokeWidth={2.4} /></span>
-          <strong>아침결</strong><small>평일 아침, 어제의 뉴스</small>
+          <strong>아침결</strong>
         </Link>
         <nav aria-label="뉴스 메뉴">
-          <Link href="/archive"><CalendarDays size={16} aria-hidden="true" /> 지난 뉴스</Link>
-          <Link href="/preferences"><Bell size={16} aria-hidden="true" /> 알림 설정</Link>
+          <Link href="/archive" prefetch={false}><CalendarDays size={16} aria-hidden="true" /> 지난 뉴스</Link>
+          <Link href="/preferences" prefetch={false}><Bell size={16} aria-hidden="true" /> 알림 설정</Link>
         </nav>
       </div>
     </header>
@@ -123,7 +125,7 @@ export function DailyBriefingLetter() {
         <label htmlFor="edition-date">날짜별 뉴스</label><div><input key={date} id="edition-date" name="edition-date" type="date" required defaultValue={date} max={initialized ? koreaToday() : undefined} /><button type="submit">읽기</button></div>
       </form>
       <p>핵심은 짧게, 이해는 충분하게.<br />중요한 판단 전에는 함께 제공한 원문을 확인해 주세요.</p>
-      <nav aria-label="서비스 안내"><Link href="/trust">서비스 원칙</Link><Link href="/privacy">개인정보처리방침</Link><Link href="/">홈으로</Link></nav>
+      <nav aria-label="서비스 안내"><Link prefetch={false} href="/trust">서비스 원칙</Link><Link prefetch={false} href="/privacy">개인정보처리방침</Link><Link prefetch={false} href="/">홈으로</Link></nav>
     </div>
   </main>;
 }
@@ -136,7 +138,7 @@ function LetterContents({ briefing, reportingEnabled, font, onFontChange }: { br
   const requested = fragmentStoryId(fragment);
   const story = briefing.stories.find(item => item.id === requested);
   const previousStory = useRef<number | null>(null);
-  const lastTrigger = useRef('');
+  const lastTrigger = useRef<{ id: string; top: number } | null>(null);
   const [read, setRead] = useState(() => savedReadIds(briefing));
   const readRef = useRef(read);
   const [message, setMessage] = useState('');
@@ -146,29 +148,37 @@ function LetterContents({ briefing, reportingEnabled, font, onFontChange }: { br
   }, [briefing.id, reportingEnabled]);
 
   useEffect(() => {
-    const frame = window.requestAnimationFrame(() => {
-      const previous = previousStory.current;
-      previousStory.current = story?.id ?? null;
+    const previous = previousStory.current;
+    previousStory.current = story?.id ?? null;
+    if (story && !readRef.current.has(story.id)) {
+      const next = new Set(readRef.current).add(story.id);
+      readRef.current = next;
+      store('achim-gyeol-read-' + briefing.id, JSON.stringify([...next]));
+      if (reportingEnabled) {
+        void track('CARD_VIEW', briefing.id, story.id);
+        if (next.size === briefing.stories.length) void track('COMPLETE', briefing.id);
+      }
+    }
+    const timer = window.setTimeout(() => {
+      setRead(readRef.current);
       if (story && previous !== story.id) {
         window.scrollTo({ top: 0, behavior: 'auto' });
         document.getElementById('news-' + story.id)?.focus({ preventScroll: true });
-        if (readRef.current.has(story.id)) return;
-        const next = new Set(readRef.current).add(story.id);
-        readRef.current = next;
-        setRead(next);
-        store('achim-gyeol-read-' + briefing.id, JSON.stringify([...next]));
-        if (reportingEnabled) {
-          void track('CARD_VIEW', briefing.id, story.id);
-          if (next.size === briefing.stories.length) void track('COMPLETE', briefing.id);
-        }
       } else if (!story && (previous !== null || fragment === '#mail-contents')) {
-        const trigger = previous !== null ? document.getElementById(lastTrigger.current) : null;
+        const origin = lastTrigger.current;
+        const trigger = origin && document.getElementById(origin.id);
         const target = trigger ?? document.getElementById('mail-contents');
         target?.focus({ preventScroll: true });
-        target?.scrollIntoView({ block: trigger ? 'center' : 'start', behavior: 'auto' });
+        if (trigger && origin) {
+          const top = Math.max(0, Math.min(origin.top, innerHeight - 48));
+          window.scrollBy({ top: trigger.getBoundingClientRect().top - top, behavior: 'instant' });
+        } else {
+          target?.scrollIntoView({ block: 'start', behavior: 'instant' });
+        }
+        lastTrigger.current = null;
       }
-    });
-    return () => window.cancelAnimationFrame(frame);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [briefing.id, briefing.stories.length, fragment, reportingEnabled, story]);
 
   async function share(story: Story) {
@@ -201,7 +211,9 @@ function LetterContents({ briefing, reportingEnabled, font, onFontChange }: { br
         {next && <a href={'#news-' + next.id}><span>다음 기사 <ArrowRight size={15} aria-hidden="true" /></span><strong>{next.title}</strong></a>}
       </nav>}
     </> : <NewsEditionIndex briefing={briefing} view={view} matches={matches} read={read} missingStory={fragment.startsWith('#news-')} onViewChange={setView} onStoryLink={event => {
-      if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) lastTrigger.current = event.currentTarget.id;
+      if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+        lastTrigger.current = { id: event.currentTarget.id, top: event.currentTarget.getBoundingClientRect().top };
+      }
     }} />}
     {message && <div role="status" className={styles.message}><span>{message}</span><button type="button" onClick={() => setMessage('')}>확인</button></div>}
   </div>;
@@ -218,29 +230,52 @@ function savedReadIds(briefing: Briefing): Set<number> {
 
 function LetterStory({ story, dateLabel, position, total, reportingEnabled, onShare }: { story: Story; dateLabel: string; position: number; total: number; reportingEnabled: boolean; onShare: () => void }) {
   const [imageFailed, setImageFailed] = useState(false);
-  const lead = storyLead(story);
+  const { keyPoints, explanation, hasPlainExplanation, background, impact, watch, cautions, rest, supplemental } = composeReceivedReading(story);
+  const confidence = confirmationLabel(story);
+  const sources = story.sources.filter(source => safeNewsUrl(source.url));
+  const sourceHeading = useRef<HTMLHeadingElement>(null);
   const image = safeNewsUrl(story.imageUrl);
   const sourceCount = editionSourceCount(story);
   return <article id={`news-${story.id}`} data-story-id={story.id} className={styles.story} tabIndex={-1} aria-labelledby={`headline-${story.id}`}>
-    <div className={styles.storyMeta}><div><span>{story.category}</span><small>{dateLabel}{sourceCount > 0 && ` · 출처 ${sourceCount}곳`}</small></div><small>{position} / {total}</small></div>
+    <div className={styles.storyMeta}><div><span>{story.category}</span><small>{dateLabel}{sourceCount > 0 && ` · 출처 ${sourceCount}곳`}</small>{confidence && <small>{confidence}</small>}</div><small>{position} / {total}</small></div>
     <h1 id={`headline-${story.id}`}>{story.title}</h1>
-    <div className={styles.lead}><h2>핵심 요약</h2><p>{lead}</p></div>
+    {!!sources.length && <button type="button" className={styles.sourceJump} onClick={() => {
+      sourceHeading.current?.focus({ preventScroll: true });
+      sourceHeading.current?.scrollIntoView({ block: 'start' });
+    }}>원문 {sources.length}건 보기 ↓</button>}
+    {!!story.corrections?.length && <aside className={styles.uncertainty}>
+      <h2>바로잡은 내용</h2>
+      {story.corrections.map((item, index) => <p key={index}>{item.reason} <SourcePublication value={item.correctedAt} correction /></p>)}
+    </aside>}
+    <ArticleSection title="핵심 요약" lines={keyPoints} className={styles.lead} />
+    <ArticleSection title={hasPlainExplanation ? "쉽게 읽기" : "주요 내용"} lines={explanation} className={styles.explanation} />
+    <ArticleSection title="확인할 점" lines={cautions} className={styles.uncertainty} />
+    <ArticleSection title="보도 내용" lines={rest} className={styles.explanation} />
+    <ReadingGuide story={story} />
+    <ArticleSection title="알고 읽으면 쉬워요" lines={background} className={styles.background} />
+    <ArticleSection title="왜 중요한가요" lines={impact} className={styles.importance} />
+    <ArticleSection title="앞으로 살펴볼 점" lines={watch} className={styles.context} />
     {image && !imageFailed && <figure className={styles.photo}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={image} alt={`${story.title} 관련 기사 사진`} loading="eager" decoding="async" referrerPolicy="no-referrer" onError={() => setImageFailed(true)} />
       <figcaption>{story.imagePublisher ? `사진 ${story.imagePublisher}` : '관련 원문 기사 사진'}</figcaption>
     </figure>}
-    <section className={styles.explanation}><h2>쉽게 읽기</h2><p>{story.plainExplanation || story.summary}</p>{distinctText(story.summary, story.plainExplanation || story.summary, lead) && <><h3>기사에서 확인된 내용</h3><p>{story.summary}</p></>}</section>
-    {story.backgroundContext && <aside className={styles.background}><h2>알고 읽으면 쉬워요</h2><p>{story.backgroundContext}</p></aside>}
-    {story.whyItMatters && <section className={styles.importance}><h2>왜 중요한가요</h2><p>{story.whyItMatters}</p></section>}
-    {story.whatToWatch && <section className={styles.context}><h2>앞으로 살펴볼 점</h2><p>{story.whatToWatch}</p></section>}
-    {story.uncertainty && <aside className={styles.uncertainty}><h2>아직 확인이 필요한 부분</h2><p>{story.uncertainty}</p></aside>}
-    {!!story.corrections?.length && <aside className={styles.uncertainty}><h2>바로잡은 내용</h2>{story.corrections.map((item, index) => <p key={index}>{item.reason} <time>{item.correctedAt}</time></p>)}</aside>}
-    {!!story.claims?.length && <details className={styles.evidence}><summary>근거와 출처 더 보기</summary><ul>{story.claims.map((claim, index) => <li key={index}><p>{claim.statement}</p>{claim.sources.map((source, i) => safeNewsUrl(source.url) && <a key={i} href={safeNewsUrl(source.url)!} target="_blank" rel="noopener noreferrer">{source.publisher}</a>)}</li>)}</ul></details>}
-    <footer className={styles.storyFooter}><div className={styles.sources}>{story.sources.map((source, index) => safeNewsUrl(source.url) && <a key={index} href={safeNewsUrl(source.url)!} target="_blank" rel="noopener noreferrer">원문 읽기 <span>({source.publisher})</span></a>)}</div><a className={styles.returnLink} href="#mail-contents">기사 목록으로</a></footer>
+    <ClaimDetails label="근거와 출처 더 보기" story={story} supplemental={supplemental} />
+    <footer className={styles.storyFooter}>
+      {!!sources.length && <h2 ref={sourceHeading} tabIndex={-1}>원문과 출처</h2>}
+      <div className={styles.sources}>{sources.map((source, index) =>
+        <a key={index} href={safeNewsUrl(source.url)!} target="_blank" rel="noopener noreferrer">원문 읽기 <span>({source.publisher})</span> <SourcePublication value={source.publishedAt} /></a>
+      )}</div>
+      <a className={styles.returnLink} href="#mail-contents">기사 목록으로</a>
+    </footer>
     <div className={styles.storyActions}><button type="button" onClick={onShare}><Share2 size={15} /> 공유</button>{reportingEnabled && <StoryFeedback storyId={story.id} />}</div>
     {reportingEnabled && <StoryInterest key={`${story.id}-${story.viewerInterest ?? 'none'}`} story={story} />}
   </article>;
+}
+
+function ArticleSection({ title, lines, className }: { title: string; lines: string[]; className: string }) {
+  if (!lines.length) return null;
+  return <section className={className}><h2>{title}</h2>{lines.map(line => <p key={line}>{line}</p>)}</section>;
 }
 
 function StoryInterest({ story }: { story: Story }) {

@@ -554,19 +554,22 @@ class NewsBriefingGenerator(
             log.info("Morning briefing candidate excluded: category={}, score={}, reason={}", cluster.category, summary.importanceScore, summary.importanceReason)
             return null
         }
-        val citedFacts = resolveCitedFacts(summary.keyFacts, articles.size)
-        val factsChecked = citedFacts.isNotEmpty() && citedFacts.all { fact ->
-            fact.statement.isNotBlank() &&
-                fact.sourceIndexes.map { newsSourceFamily(articles[it].originalUrl) }.distinct().size >= 2
+        val resolvedFacts = resolveCitedFacts(summary.keyFacts, articles.size)
+        // Each article already represents one source family. Validate every citation
+        // before suppressing repeats, without pooling links to rescue a weak claim.
+        val factsChecked = resolvedFacts.isNotEmpty() && resolvedFacts.all { fact ->
+            fact.statement.isNotBlank() && fact.sourceIndexes.size >= 2
         }
-        val primarySource = articles.any { isPrimaryNewsSource(it.originalUrl) }
-        val independentSourceCount = articles.map { newsSourceFamily(it.originalUrl) }.distinct().size
+        val citedFacts = resolvedFacts.distinctBy { it.statement.filterNot(Char::isWhitespace).trimEnd('.', '。') }
+        val citedIndexes = citedFacts.flatMap(CitedFact::sourceIndexes).distinct()
+        val primarySource = citedIndexes.any { isPrimaryNewsSource(articles[it].originalUrl) }
+        val independentSourceCount = citedIndexes.size
         val decision = qualityGate.evaluate(
             independentSources = independentSourceCount,
             hasPrimarySource = primarySource,
             factsChecked = factsChecked,
             sourcesConflict = summary.sourcesConflict,
-            verifiedClaims = summary.keyFacts.size,
+            verifiedClaims = citedFacts.size,
             allClaimsMultiSource = factsChecked,
             staleEvidence = articles.any { it.publishedAt.atZoneSameInstant(zone).toLocalDate() != articles.first().publishedAt.atZoneSameInstant(zone).toLocalDate() },
             promotionalLanguage = listOf("단독 특가", "파격 혜택", "구매하기", "이벤트 참여").any { summary.summary.contains(it, ignoreCase = true) },
@@ -575,11 +578,12 @@ class NewsBriefingGenerator(
             "품질 게이트 탈락 sources=$independentSourceCount, factsChecked=$factsChecked, conflict=${summary.sourcesConflict}, reasons=${decision.reasons.joinToString()}"
         }
 
-        val figureNeedsReview = headlineHasUnconfirmedFigure(summary.title, summary.oneLineSummary, citedFacts, articles)
-        val figureCaution = "일부 수치는 두 출처에서 값·단위·범위 표현까지 일치하는지 확인하지 못했어요."
-        val originalCaution = summary.uncertainty?.trim()?.take(600)?.takeIf(String::isNotBlank)
-        val cautionWithFigure = listOfNotNull(originalCaution, figureCaution).joinToString(" ")
-        val uncertainty = if (figureNeedsReview && cautionWithFigure.length <= 600) cautionWithFigure else originalCaution
+        val headlineNeedsReview = headlineHasUnconfirmedFigure(summary.title, summary.oneLineSummary, citedFacts, articles)
+        val figureNeedsReview = headlineNeedsReview || hasUnconfirmedFigure(
+            listOf(summary.summary, summary.plainExplanation, summary.backgroundContext, summary.whyItMatters, summary.whatToWatch) +
+                citedFacts.map(CitedFact::statement),
+            citedFacts, articles,
+        )
         val resolvedImage = imageResolver?.resolve(articles)
         val story = NewsStory(
             category = cluster.category,
@@ -591,7 +595,7 @@ class NewsBriefingGenerator(
             verificationStatus = if (figureNeedsReview && decision.status == VerificationStatus.VERIFIED) VerificationStatus.DEVELOPING else decision.status,
             qualityScore = if (figureNeedsReview) decision.score.coerceAtMost(79) else decision.score,
             displayOrder = 0,
-            uncertainty = uncertainty,
+            uncertainty = evidenceCaution(summary.uncertainty, figureNeedsReview),
             backgroundContext = summary.backgroundContext.trim().take(600),
             plainExplanation = summary.plainExplanation.trim().take(800),
             imageUrl = resolvedImage?.url,
@@ -610,7 +614,7 @@ class NewsBriefingGenerator(
         citedFacts.forEachIndexed { index, fact ->
             story.addClaim(NewsClaim(fact.statement.take(700), fact.sourceIndexes.joinToString(","), index + 1))
         }
-        return EditorialStory(story, summary.importanceScore, cluster.rank, figureNeedsReview)
+        return EditorialStory(story, summary.importanceScore, cluster.rank, headlineNeedsReview)
     }
 
     private fun shouldReuseExistingEdition(edition: BriefingEdition): Boolean {

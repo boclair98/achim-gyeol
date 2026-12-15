@@ -34,6 +34,13 @@ test('lead is short but full original summary is not mutated', () => {
   assert.equal(distinctText('같은 내용', '같은\n내용'), false);
   assert.equal(distinctText('추가 맥락', '요약'), true);
 });
+test('a corrected summary replaces the old lead in reading and search', () => {
+  const revised = { ...story, oneLineSummary: '참가자는 87명입니다.', summary: '참가자는 42명입니다.', corrections: [{ reason: '집계 정정' }] };
+  assert.equal(storyLead(revised), revised.summary);
+  const search = query => filterEditionStories([revised], { query, category: '', order: 'edition' });
+  assert.deepEqual(search('87명'), []);
+  assert.deepEqual(search('42명'), [revised]);
+});
 test('source rank counts different linked domains and not copied URLs or subdomains', () => {
   const sources = ['https://www.paper.co.kr/news/1', 'https://m.paper.co.kr/news/2', 'https://another.co.kr/news', 'javascript:alert(1)'].map(url => ({ url, publisher: '출처' }));
   assert.equal(editionSourceCount({ ...story, sources }), 2);

@@ -3,7 +3,8 @@
 import { useMemo, useRef, useState, type MouseEventHandler } from 'react';
 import { ArrowDown, ArrowRight, Check, ChevronRight, Search, X } from 'lucide-react';
 import { briefingCategoryOrder, type Briefing, type Story } from '@/lib/briefing';
-import { defaultEditionView, editionPageSize, editionSourceCount, filterEditionStories, safeNewsUrl, storyLead, type EditionView } from '@/lib/daily-letter';
+import { confirmationLabel, defaultEditionView, editionPageSize, editionSourceCount, filterEditionStories, koreaToday, safeNewsUrl, type EditionView } from '@/lib/daily-letter';
+import { storyPreview } from '@/lib/received-reading';
 import styles from './DailyBriefingLetter.module.css';
 
 type IndexProps = {
@@ -30,6 +31,8 @@ export function NewsEditionIndex({ briefing, view, matches, read, missingStory, 
   const lead = unfiltered ? briefing.stories[0] : undefined;
   const visible = matches.slice(0, view.visible);
   const remaining = matches.length - visible.length;
+  const year = briefing.briefingDate?.slice(0, 4);
+  const includeYear = year && year !== koreaToday().slice(0, 4) && !briefing.dateLabel.includes(year);
   const update = (change: Partial<EditionView>) => onViewChange({ ...view, visible: editionPageSize, ...change });
   const clear = () => { onViewChange(defaultEditionView); searchRef.current?.focus(); };
   const showMore = () => {
@@ -41,20 +44,19 @@ export function NewsEditionIndex({ briefing, view, matches, read, missingStory, 
   return <>
     <header className={styles.editionHeader}>
       <div className={styles.editionHeading}>
-        <p className={styles.kicker}><span aria-hidden="true" /> 아침결 브리핑</p>
-        <h1>{briefing.dateLabel} 뉴스</h1>
-        <p className={styles.editionMeta}><time dateTime={briefing.briefingDate}>{briefing.briefingDate ?? briefing.dateLabel}</time><span aria-hidden="true">·</span><strong>기사 {briefing.stories.length}건</strong><span aria-hidden="true">·</span><span>{counts.size}개 분야</span></p>
+        <h1><time dateTime={briefing.briefingDate}>{includeYear && `${year}년 `}{briefing.dateLabel}</time> 뉴스</h1>
+        <p className={styles.editionMeta}><strong>기사 {briefing.stories.length}건</strong><span aria-hidden="true">·</span><span>{counts.size}개 분야</span></p>
       </div>
       <div className={styles.search}>
         <Search size={18} aria-hidden="true" />
         <input ref={searchRef} type="search" value={view.query} onChange={event => update({ query: event.target.value })} aria-label="기사 검색" aria-controls="edition-results" placeholder="제목이나 키워드로 찾기" />
         {view.query && <button type="button" aria-label="검색어 지우기" onClick={() => { update({ query: '' }); searchRef.current?.focus(); }}><X size={17} aria-hidden="true" /></button>}
       </div>
+      <div className={styles.categories} role="group" aria-label="기사 분야">
+        <button type="button" aria-pressed={!view.category} aria-controls="edition-results" onClick={() => update({ category: '' })}>전체</button>
+        {categories.map(category => <button key={category} type="button" aria-pressed={view.category === category} aria-controls="edition-results" onClick={() => update({ category })}>{category}<span aria-hidden="true">{counts.get(category)}</span></button>)}
+      </div>
     </header>
-    <div className={styles.categories} role="group" aria-label="기사 분야">
-      <button type="button" aria-pressed={!view.category} aria-controls="edition-results" onClick={() => update({ category: '' })}>전체</button>
-      {categories.map(category => <button key={category} type="button" aria-pressed={view.category === category} aria-controls="edition-results" onClick={() => update({ category })}>{category}<span aria-hidden="true">{counts.get(category)}</span></button>)}
-    </div>
     {missingStory && <p className={styles.missingStory} role="status">이 링크의 기사는 현재 편에서 찾을 수 없어요. 아래 목록에서 다시 찾아보세요.</p>}
     {lead && <EditionSpotlight lead={lead} stories={briefing.stories} onStoryLink={onStoryLink} />}
     <section id="mail-contents" tabIndex={-1} className={styles.contents} aria-labelledby="edition-list-title">
@@ -77,7 +79,7 @@ export function NewsEditionIndex({ briefing, view, matches, read, missingStory, 
             <div className={styles.listCopy}>
               <ArticleMeta story={story} isRead={read.has(story.id)} />
               <h3>{story.title}</h3>
-              <p>{storyLead(story)}</p>
+              <ArticlePreview story={story} />
             </div>
             <NewsThumbnail story={story} />
             <ChevronRight className={styles.listArrow} size={17} aria-hidden="true" />
@@ -93,6 +95,12 @@ export function NewsEditionIndex({ briefing, view, matches, read, missingStory, 
   </>;
 }
 
+function ArticlePreview({ story }: { story: Story }) {
+  const preview = storyPreview(story);
+  if (!preview) return null;
+  return <p>{preview.caution && <b className={styles.cautionLabel}>확인할 점</b>}{preview.text}</p>;
+}
+
 function EditionSpotlight({ lead, stories, onStoryLink }: { lead: Story; stories: Story[]; onStoryLink: MouseEventHandler<HTMLAnchorElement> }) {
   const related = useMemo(() => {
     const rest = stories.filter(story => story.id !== lead.id);
@@ -101,12 +109,14 @@ function EditionSpotlight({ lead, stories, onStoryLink }: { lead: Story; stories
   }, [lead.id, stories]);
   return <section className={styles.spotlight} aria-label="이 편의 주요 뉴스">
     <article className={styles.feature}>
-      <p className={styles.sectionLabel}><span aria-hidden="true" /> 주요 뉴스</p>
       <div className={styles.featureGrid}>
         <div className={styles.featureCopy}>
-          <ArticleMeta story={lead} />
+          <div className={styles.featureMeta}>
+            <span className={styles.sectionLabel}>주요 뉴스</span>
+            <ArticleMeta story={lead} />
+          </div>
           <h2><a id={`feature-title-${lead.id}`} href={articleFragment(lead)} onClick={onStoryLink}>{lead.title}</a></h2>
-          <p>{storyLead(lead)}</p>
+          <ArticlePreview story={lead} />
           <div className={styles.featureActions}>
             <a id={`feature-read-${lead.id}`} className={styles.primaryLink} href={articleFragment(lead)} onClick={onStoryLink}>기사 읽기 <ArrowRight size={16} aria-hidden="true" /></a>
             <a className={styles.indexJump} href="#mail-contents">전체 기사 <ArrowDown size={15} aria-hidden="true" /></a>
@@ -130,9 +140,12 @@ function EditionSpotlight({ lead, stories, onStoryLink }: { lead: Story; stories
 
 function ArticleMeta({ story, isRead }: { story: Story; isRead?: boolean }) {
   const count = editionSourceCount(story);
+  const status = confirmationLabel(story);
   return <span className={styles.articleMeta}>
     <span>{story.category}</span>
-    {count > 0 && <small>출처 {count}곳</small>}
+    {!!story.corrections?.length && <small className={styles.statusLabel}>정정</small>}
+    {count > 0 && !(count === 1 && story.verificationStatus === 'SINGLE_SOURCE') && <small>출처 {count}곳</small>}
+    {status && <small className={styles.statusLabel}>{status}</small>}
     {isRead && <small className={styles.readMark}><Check size={13} aria-hidden="true" /> 읽음</small>}
   </span>;
 }

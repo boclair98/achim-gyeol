@@ -6,6 +6,25 @@ import org.junit.jupiter.api.Test
 
 class KoreanBriefingValidationTest {
     @Test
+    fun `같은 사건의 근거가 하나뿐인 제외 후보는 다른 일정으로 본문을 채우지 않아도 된다`() {
+        val thin = validSummary().copy(
+            title = "시립도서관 휴관 결정",
+            oneLineSummary = "시립도서관이 휴관을 결정했다.",
+            summary = "",
+            keyFacts = listOf(AiFact("시립도서관이 휴관을 결정했다.", listOf("S1", "S2"))),
+            recommendedForMorningBriefing = false,
+            importanceReason = "다른 보도 내용은 시장의 출장 일정으로, 휴관과의 관련성이 확인되지 않는다.",
+            backgroundContext = "", plainExplanation = "", whyItMatters = "", whatToWatch = "", uncertainty = null,
+        )
+        assertThat(thin.prepareCandidate()).isEqualTo(thin)
+        assertThat(thin.copy(keyFacts = emptyList()).prepareCandidate().keyFacts).isEmpty()
+        assertThatThrownBy { thin.copy(recommendedForMorningBriefing = true).prepareCandidate() }
+            .isInstanceOf(IllegalArgumentException::class.java)
+        assertThatThrownBy { thin.copy(importanceReason = "").prepareCandidate() }
+            .isInstanceOf(IllegalArgumentException::class.java)
+    }
+
+    @Test
     fun `해외 기사도 모든 독자 노출 필드를 한국어로 작성해야 한다`() {
         val summary = validSummary().copy(summary = "Global markets fell after the announcement.")
 

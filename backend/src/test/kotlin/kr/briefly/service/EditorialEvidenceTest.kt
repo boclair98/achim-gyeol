@@ -144,38 +144,136 @@ class EditorialEvidenceTest {
 
     @Test
     fun `근거가 덜 확인된 수치는 표시를 낮추되 발행과 실제 원문은 보존한다`() {
-        val date = LocalDate.of(2026, 11, 6)
-        val edition = BriefingEdition(date, "")
-        val repository = mock(BriefingEditionRepository::class.java)
-        `when`(repository.findByBriefingDate(date)).thenReturn(edition)
         val reports = listOf(
             article("https://a.example/a", "한국은행 기준금리 인하", "조정 폭은 0.25%p다."),
             article("https://b.example/b", "한국은행 기준금리 인하", "인하를 결정했다."),
             article("https://c.example/c", "한국은행 기준금리 인하", "회의 결과를 발표했다."),
         )
+        val (result, edition, reviewedCandidates) = generate(reports, summary())
+        val story = edition.stories.single()
+        assertThat(result.deliveryReady).isTrue()
+        assertThat(result.publishedStories).isEqualTo(1)
+        assertThat(story.verificationStatus).isEqualTo(VerificationStatus.DEVELOPING)
+        assertThat(story.uncertainty).contains("값·단위·범위 표현까지 일치하는지 확인하지 못했어요")
+        assertThat(story.sources.map { it.url }).containsExactlyElementsOf(reports.map(CollectedArticle::originalUrl))
+        assertThat(story.claims.first().sourceIndexes).isEqualTo("0,1")
+        assertThat(result.editorialPassApplied).isTrue()
+        assertThat(reviewedCandidates.single().verificationStatus).isEqualTo("DEVELOPING")
+        assertThat(reviewedCandidates.single().uncertainty).isEqualTo(story.uncertainty)
+        assertThat(reviewedCandidates.single().sourceCount).isEqualTo(3)
+        assertThat(reviewedCandidates.single().claims).containsExactlyElementsOf(story.claims.map { it.statement })
+        assertThat(readEditionOperations(edition.operationsMetrics)?.qualitySignals?.headlineFiguresNeedingReview).isEqualTo(1)
+    }
+
+    @Test
+    fun `목록의 세 번째 매체나 인용되지 않은 1차 자료는 검증 점수를 높이지 않는다`() {
+        val articles = reports() + article("https://www.fsc.go.kr/no010101/123", "한국은행 기준금리 인하", "조정 폭은 0.25%p다.")
+        // The clusterer puts the official release first. Cite only the two news reports.
+        val input = summary()
+        val (_, edition, candidates) = generate(articles, input.copy(
+            keyFacts = input.keyFacts.map { it.copy(sourceIds = listOf("S2", "S3")) },
+        ))
+        val story = edition.stories.single()
+        assertThat(story.sources).hasSize(3)
+        assertThat(story.sources.first().primarySource).isTrue()
+        assertThat(story.claims.map { it.sourceIndexes }).containsExactly("1,2", "1,2")
+        assertThat(story.qualityScore).isEqualTo(60)
+        assertThat(story.verificationStatus).isEqualTo(VerificationStatus.DEVELOPING)
+        assertThat(story.uncertainty).isNull()
+        assertThat(candidates.single().qualityScore).isEqualTo(60)
+        assertThat(candidates.single().sourceCount).isEqualTo(3)
+        assertThat(generate(articles, input).second.stories.single().qualityScore).isEqualTo(80)
+    }
+
+    @Test
+    fun `같은 주장을 공백이나 마침표만 바꿔 반복하면 두 가지 핵심 사실이 되지 않는다`() {
+        val first = summary().keyFacts.first()
+        val duplicate = first.copy(statement = " 조정 폭은   0.25%p였다 ")
+        val (result, edition) = generate(reports(), summary().copy(keyFacts = listOf(first, duplicate)))
+        assertThat(result.publishedStories).isZero()
+        assertThat(result.generationWarnings.joinToString()).contains("검증된 핵심 사실 부족")
+        assertThat(edition.stories).isEmpty()
+        val (_, valid) = generate(reports(), summary().copy(keyFacts = summary().keyFacts + duplicate))
+        assertThat(valid.stories.single().claims.map { it.statement }).containsExactlyElementsOf(summary().keyFacts.map { it.statement })
+    }
+
+    @Test
+    fun `추천 결과와 무관하게 사건의 근거가 두 가지 미만이면 편집과 발행에 넘기지 않는다`() {
+        val original = summary()
+        for (input in listOf(
+            original.copy(keyFacts = emptyList(), recommendedForMorningBriefing = false),
+            original.copy(keyFacts = original.keyFacts.take(1)),
+            original.copy(keyFacts = original.keyFacts + original.keyFacts.first().copy(sourceIds = listOf("S2"))),
+        )) {
+            val (result, edition, review) = generate(reports(), input)
+            assertThat(result.publishedStories).isZero()
+            assertThat(edition.stories).isEmpty()
+            assertThat(review).isEmpty()
+        }
+    }
+
+    @Test
+    fun `수치 경고를 덧붙일 때 긴 문장의 소수점에서 잘라 의미를 바꾸지 않는다`() {
+        val first = "지역별 시행 시점은 미정이다."
+        val longNote = "$first 조정 폭이 0.25%p라는 " + "설명은 ".repeat(150) + "확인되지 않았다."
+        val caution = evidenceCaution(longNote, figureNeedsReview = true)
+        assertThat(caution).startsWith(first).doesNotContain("조정 폭이").contains("값·단위·범위")
+        assertThat(evidenceCaution(caution, figureNeedsReview = true)).isEqualTo(caution)
+        assertThat(evidenceCaution("가".repeat(600), figureNeedsReview = false)).isEqualTo("가".repeat(600))
+    }
+
+    @Test
+    fun `상세 요약이나 인용에만 있는 미대조 수치도 알리되 제목 지표에 섞지 않는다`() {
+        val additional = "회의에는 23명이 참석했다."
+        val base = summary()
+        val cautious = "다음 회의 일정은 미정이다. " + "가".repeat(600 - "다음 회의 일정은 미정이다. ".length)
+        for (input in listOf(
+            base.copy(summary = "${base.summary} $additional"),
+            base.copy(keyFacts = base.keyFacts + AiFact(additional, listOf("S1", "S2"))),
+        )) {
+            val (result, edition, candidates) = generate(reports(), input.copy(uncertainty = cautious))
+            assertThat(result.deliveryReady).isTrue()
+            val story = edition.stories.single()
+            assertThat(story.uncertainty).contains("다음 회의 일정은 미정이다.", "값·단위·범위").hasSizeLessThanOrEqualTo(600)
+            assertThat(candidates.single().uncertainty).isEqualTo(story.uncertainty)
+            assertThat(readEditionOperations(edition.operationsMetrics)?.qualitySignals?.headlineFiguresNeedingReview).isZero()
+        }
+    }
+
+    private fun reports() = listOf("a", "b").map { key ->
+        article("https://$key.example/news", "한국은행 기준금리 인하", "조정 폭은 0.25%p다.")
+    }
+
+    private fun summary() = AiSummary(
+        title = "한국은행 기준금리 0.25%p 인하",
+        oneLineSummary = "한국은행이 기준금리를 0.25%p 내렸다.",
+        summary = "기준금리 인하가 발표됐다. 조정 폭은 0.25%p로 제시됐다.",
+        whyItMatters = "대출 금리 변화에 관심이 있는 독자가 확인할 만하다.",
+        whatToWatch = "",
+        keyFacts = listOf(
+            AiFact("조정 폭은 0.25%p였다.", listOf("S1", "S2")),
+            AiFact("한국은행이 기준금리 인하를 발표했다.", listOf("S1", "S2")),
+        ),
+        uncertainty = null,
+        sourcesConflict = false,
+        importanceScore = 95,
+        recommendedForMorningBriefing = true,
+        importanceReason = "검증용 핵심 소식",
+        backgroundContext = "",
+        plainExplanation = "",
+    )
+
+    private fun generate(reports: List<CollectedArticle>, input: AiSummary): Triple<GenerationResult, BriefingEdition, List<EditorialCandidate>> {
+        val date = LocalDate.of(2026, 11, 6)
+        val edition = BriefingEdition(date, "")
+        val repository = mock(BriefingEditionRepository::class.java)
+        `when`(repository.findByBriefingDate(date)).thenReturn(edition)
         val provider = object : NewsProvider {
             override fun search(query: String, display: Int, start: Int) =
                 if (query == "한국은행 금리" && start == 1) reports else emptyList()
         }
         val summarizer = object : AiSummarizer {
-            override fun summarize(articles: List<CollectedArticle>) = AiSummary(
-                title = "한국은행 기준금리 0.25%p 인하",
-                oneLineSummary = "한국은행이 기준금리를 0.25%p 내렸다.",
-                summary = "기준금리 인하가 발표됐다. 조정 폭은 0.25%p로 제시됐다.",
-                whyItMatters = "대출 금리 변화에 관심이 있는 독자가 확인할 만하다.",
-                whatToWatch = "",
-                keyFacts = listOf(
-                    AiFact("조정 폭은 0.25%p였다.", listOf("S1", "S2")),
-                    AiFact("한국은행이 기준금리 인하를 발표했다.", listOf("S1", "S2")),
-                ),
-                uncertainty = null,
-                sourcesConflict = false,
-                importanceScore = 95,
-                recommendedForMorningBriefing = true,
-                importanceReason = "검증용 핵심 소식",
-                backgroundContext = "",
-                plainExplanation = "",
-            )
+            override fun summarize(articles: List<CollectedArticle>) = input
         }
         var reviewedCandidates = emptyList<EditorialCandidate>()
         val reviewer = object : AiEditorialReviewer {
@@ -189,18 +287,7 @@ class EditorialEvidenceTest {
             listOf(provider), summarizer, reviewer, ArticleClusterer(), QualityGate(),
             BriefingCoveragePolicy(10, 5, "SPORTS,ESPORTS"), repository,
         ).generate(date, force = true)
-        val story = edition.stories.single()
-        assertThat(result.deliveryReady).isTrue()
-        assertThat(result.publishedStories).isEqualTo(1)
-        assertThat(story.verificationStatus).isEqualTo(VerificationStatus.DEVELOPING)
-        assertThat(story.uncertainty).contains("값·단위·범위 표현까지 일치하는지 확인하지 못했어요")
-        assertThat(story.sources.map { it.url }).containsExactlyElementsOf(reports.map(CollectedArticle::originalUrl))
-        assertThat(story.claims.first().sourceIndexes).isEqualTo("0,1")
-        assertThat(result.editorialPassApplied).isTrue()
-        assertThat(reviewedCandidates.single().verificationStatus).isEqualTo("DEVELOPING")
-        assertThat(reviewedCandidates.single().uncertainty).isEqualTo(story.uncertainty)
-        assertThat(reviewedCandidates.single().sourceCount).isEqualTo(3)
-        assertThat(reviewedCandidates.single().claims).containsExactlyElementsOf(story.claims.map { it.statement })
+        return Triple(result, edition, reviewedCandidates)
     }
 
     private fun article(url: String, title: String, description: String = title, at: OffsetDateTime = published) =
