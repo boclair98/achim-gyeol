@@ -192,6 +192,44 @@ test("returning from a story restores the original row at the same viewport posi
   expect(methods).toEqual(["GET"]);
 });
 
+test("a late lead photo keeps the restored story in place until the reader scrolls", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockArchivedEdition(page, edition(18));
+  let releasePhoto!: () => void;
+  const pending = new Promise<void>(resolve => { releasePhoto = resolve; });
+  await page.route("**/og-v2.png", async route => {
+    await pending;
+    await route.continue();
+  });
+  await page.goto(recipient, { waitUntil: "domcontentloaded" });
+  // Also exercise engines without native scroll anchoring.
+  await page.addStyleTag({ content: "html { overflow-anchor: none }" });
+  const row = page.locator("#received-story-1707");
+  await expect(row).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const before = await row.evaluate(el => {
+    el.scrollIntoView({ block: "center", behavior: "instant" });
+    return el.getBoundingClientRect().top;
+  });
+  await row.click();
+  await expect(page.locator("#news-1707")).toBeFocused();
+  await page.getByRole("link", { name: "뉴스 목록", exact: true }).click();
+  await expect(row).toBeFocused();
+  releasePhoto();
+  const photo = page.locator("#received-story-1700 img");
+  await photo.evaluate((img: HTMLImageElement) => img.decode());
+  const top = () => row.evaluate(el => el.getBoundingClientRect().top);
+  await expect.poll(async () => Math.abs(await top() - before)).toBeLessThanOrEqual(2);
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(top).toBeLessThan(before - 10);
+  await photo.evaluate(async img => {
+    img.remove();
+    // Allow both the new layout and any pending scroll correction to run.
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  });
+  await expect.poll(top).toBeLessThan(before - 10);
+});
+
 test("the lead image is omitted when its URL is unsafe or the image fails", async ({ page }) => {
   const unsafe = edition(3);
   unsafe.stories[0].imageUrl = "javascript:alert(1)";

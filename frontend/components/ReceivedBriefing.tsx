@@ -99,6 +99,40 @@ export function ReceivedEditionStatus({ state, date, onRetry, heading: Heading =
   </section>;
 }
 
+function restoreRow(row: HTMLElement, top: number) {
+  const visibleTop = Math.max(0, Math.min(top, window.innerHeight - 48));
+  function align() {
+    if (document.activeElement !== row) return;
+    const delta = row.getBoundingClientRect().top - visibleTop;
+    if (Math.abs(delta) > 1) window.scrollBy({ top: delta, behavior: "instant" });
+  }
+  align();
+
+  // The list remounts on return. A photo or font above this row can finish
+  // loading after focus, even when the row itself never changes size.
+  const contents = document.getElementById(contentsId);
+  if (!contents || typeof ResizeObserver === "undefined") return;
+  const controller = new AbortController();
+  let frame = 0;
+  const observer = new ResizeObserver(() => {
+    window.cancelAnimationFrame(frame);
+    frame = window.requestAnimationFrame(align);
+  });
+  observer.observe(contents);
+  const timeout = window.setTimeout(stop, 2000);
+  function stop() {
+    observer.disconnect();
+    window.cancelAnimationFrame(frame);
+    window.clearTimeout(timeout);
+    controller.abort();
+  }
+  for (const event of ["pointerdown", "touchstart", "wheel", "keydown", "resize"]) {
+    window.addEventListener(event, stop, { signal: controller.signal, passive: true });
+  }
+  row.addEventListener("blur", stop, { signal: controller.signal });
+  return stop;
+}
+
 function ReceivedEdition({ briefing, fragment, report }: { briefing: Briefing; fragment: string; report: boolean }) {
   const { id, stories, dateLabel, briefingDate } = briefing;
   const requested = fragmentStoryId(fragment);
@@ -145,6 +179,7 @@ function ReceivedEdition({ briefing, fragment, report }: { briefing: Briefing; f
         if (next.size === stories.length) void reportReaderEvent("COMPLETE", id);
       }
     }
+    let stopRestoring: (() => void) | undefined;
     const timer = window.setTimeout(() => {
       setRead(readRef.current);
       if (selectedId !== null && selectedId !== previous) {
@@ -157,15 +192,17 @@ function ReceivedEdition({ briefing, fragment, report }: { briefing: Briefing; f
         const target = row ?? document.getElementById(contentsId);
         target?.focus({ preventScroll: true });
         if (row && origin?.id === row.id) {
-          const visibleTop = Math.max(0, Math.min(origin.top, window.innerHeight - 48));
-          window.scrollBy({ top: row.getBoundingClientRect().top - visibleTop, behavior: "instant" });
+          stopRestoring = restoreRow(row, origin.top);
         } else {
           target?.scrollIntoView({ block: row ? "center" : "start", behavior: "instant" });
         }
         opener.current = null;
       }
     }, 0);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      stopRestoring?.();
+    };
   }, [selectedId, fragment, readKey, report, id, stories.length]);
 
   function rememberOpener(event: MouseEvent<HTMLAnchorElement>, id: number) {
@@ -280,8 +317,10 @@ function StoryThumbnail({ story }: { story: Story }) {
   const href = safeNewsUrl(story.imageUrl);
   if (!href || failed) return null;
   // The full, credited photograph is in the article. This is a visual cue on the same link.
-  // eslint-disable-next-line @next/next/no-img-element
-  return <img className={styles.thumbnail} src={href} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
+  return <span className={styles.thumbnail}>
+    {/* eslint-disable-next-line @next/next/no-img-element */}
+    <img src={href} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+  </span>;
 }
 
 function sourceLabel(story: Story) {
