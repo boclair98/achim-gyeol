@@ -6,11 +6,10 @@ import { ArrowLeft, ArrowRight, Bell, CalendarDays, Flag, Mail, RefreshCw, Share
 import type { Briefing, Story, StoryInterest } from '@/lib/briefing';
 import { deviceHeaders } from '@/lib/device';
 import { cachedLiveBriefing, confirmationLabel, defaultEditionView, editionSourceCount, filterEditionStories, fragmentStoryId, koreaToday, lastLiveBriefingKey, parseLiveBriefing, safeNewsUrl, validEditionDate } from '@/lib/daily-letter';
-import { composeReceivedReading } from '@/lib/received-reading';
-import { editionNote } from '@/lib/newsletter/edition-notes';
+import { ArticleBody } from "./ArticleBody";
 import { restoreRow } from '@/lib/restore-row';
 import { ArticleNavigation } from "./ArticleNavigation";
-import { articleDate, articleImage, PreviousCoverage, readingExample, SourceSentences, ClaimDetails, EditionContext, ReadingGuide, SourcePublication, SourceRole, citedLinks } from './StoryNotes';
+import { articleDate, SourceSentences, SourcePublication, SourceRole, citedLinks } from './StoryNotes';
 import { NewsEditionIndex } from './NewsEditionIndex';
 import styles from './DailyBriefingLetter.module.css';
 
@@ -236,17 +235,10 @@ function savedReadIds(briefing: Briefing): Set<number> {
 }
 
 function LetterStory({ story, date, dateLabel, position, total, reportingEnabled, onShare }: { story: Story; date?: string; dateLabel: string; position: number; total: number; reportingEnabled: boolean; onShare: () => void }) {
-  const [imageFailed, setImageFailed] = useState(false);
-  const { keyPoints, explanation, hasPlainExplanation, background, impact, watch, cautions, rest, supplemental } = composeReceivedReading(story);
   const confidence = confirmationLabel(story);
   const cited = citedLinks(story);
-  const note = editionNote(story);
   const sources = story.sources.filter(source => safeNewsUrl(source.url));
   const sourceHeading = useRef<HTMLHeadingElement>(null);
-  const image = articleImage(story);
-  const example = readingExample(story);
-  const displayedCautions = cautions.length || story.verificationStatus !== 'CONFLICTING'
-    ? cautions : ['출처가 서로 다르게 전한 부분이 있어요. 아래 원문을 함께 확인해 주세요.'];
   const sourceCount = editionSourceCount(story);
   return <article id={`news-${story.id}`} data-story-id={story.id} className={styles.story} tabIndex={-1} aria-labelledby={`headline-${story.id}`}>
     <div className={styles.storyMeta}><div><span>{story.category}</span><small><time dateTime={date}>{articleDate(dateLabel, date)}</time>{sourceCount > 0 && ` · 출처 ${sourceCount}곳`}</small>{confidence && <small>{confidence}</small>}</div><small>{position} / {total}</small></div>
@@ -255,27 +247,7 @@ function LetterStory({ story, date, dateLabel, position, total, reportingEnabled
       sourceHeading.current?.focus({ preventScroll: true });
       sourceHeading.current?.scrollIntoView({ block: 'start' });
     }}>원문 {sources.length}건 보기 ↓</button>}
-    {!!story.corrections?.length && <aside className={styles.uncertainty} data-reading-section="바로잡은 내용">
-      <h2>바로잡은 내용</h2>
-      {story.corrections.map((item, index) => <p key={index}>{item.reason} <SourcePublication value={item.correctedAt} correction /></p>)}
-    </aside>}
-    <ArticleSection title="핵심 요약" lines={keyPoints} className={styles.lead} />
-    {example && <ReadingGuide story={story} example={example} />}
-    <ArticleSection title={hasPlainExplanation ? "쉽게 읽기" : "주요 내용"} lines={explanation} className={styles.explanation} />
-    <EditionContext note={note} />
-    <ArticleSection title={note ? "발행 당시 확인할 점" : "확인할 점"} lines={displayedCautions} inOutline className={styles.uncertainty} />
-    <ArticleSection title="보도 내용" lines={rest} className={styles.explanation} />
-    {!example && <ReadingGuide story={story} />}
-    <ArticleSection title="알고 읽으면 쉬워요" lines={background} className={styles.background} />
-    <ArticleSection title="왜 중요한가요" lines={impact} className={styles.importance} />
-    <ArticleSection title="앞으로 살펴볼 점" lines={watch} className={styles.context} inOutline />
-    <PreviousCoverage story={story} date={date} />
-    {image && !imageFailed && <figure className={styles.photo}>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={image} alt={`${story.title} 관련 기사 사진`} loading="eager" decoding="async" referrerPolicy="no-referrer" onError={() => setImageFailed(true)} />
-      <figcaption>{story.imagePublisher ? `사진 ${story.imagePublisher}` : '관련 원문 기사 사진'}</figcaption>
-    </figure>}
-    <ClaimDetails label="근거와 출처 더 보기" story={story} supplemental={supplemental} />
+    <ArticleBody story={story} date={date} evidenceLabel="근거와 출처 더 보기" />
     <footer className={styles.storyFooter}>
       {!!sources.length && <h2 ref={sourceHeading} data-reading-section="원문과 출처" tabIndex={-1}>원문과 출처</h2>}
       <div className={styles.sources}>{sources.map((source, index) => {
@@ -290,11 +262,6 @@ function LetterStory({ story, date, dateLabel, position, total, reportingEnabled
     <div className={styles.storyActions}><button type="button" onClick={onShare}><Share2 size={15} /> 공유</button>{reportingEnabled && <StoryFeedback storyId={story.id} />}</div>
     {reportingEnabled && <StoryInterest key={`${story.id}-${story.viewerInterest ?? 'none'}`} story={story} />}
   </article>;
-}
-
-function ArticleSection({ title, lines, className, inOutline }: { title: string; lines: string[]; className: string; inOutline?: boolean }) {
-  if (!lines.length) return null;
-  return <section className={className} data-reading-section={inOutline ? title : undefined}><h2>{title}</h2>{lines.map(line => <p key={line}>{line}</p>)}</section>;
 }
 
 function StoryInterest({ story }: { story: Story }) {

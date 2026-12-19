@@ -132,7 +132,9 @@ test("news reader shows an available article image and accessible context", asyn
   await expect(page.locator('[data-list-story]')).toHaveCount(1);
   await contents.getByRole('link', { name: /기준금리 결정이/ }).click();
   await expect(page).toHaveURL(/#news-701$/);
-  await expect(page.getByRole('heading', { name: '알고 읽으면 쉬워요' })).toBeVisible();
+  await expect(page.locator('[data-article-body]')).toHaveText('기준금리 결정이 발표됐습니다.');
+  await expect(page.getByRole('heading', { name: '쉽게 풀어 보면' })).toBeVisible();
+  await expect(page.getByText('한국은행은 물가와 경기 상황을 살펴 기준금리를 정합니다.')).toBeVisible();
   const fontSize = page.getByRole('group', { name: '글자 크기' });
   await fontSize.getByRole('button', { name: '큰 글자', exact: true }).click();
   await expect(fontSize.getByRole('button', { name: '큰 글자', exact: true })).toHaveAttribute('aria-pressed', 'true');

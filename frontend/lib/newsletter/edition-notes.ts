@@ -1,6 +1,6 @@
 import type { Story } from "../briefing";
 
-type EditionNote = {
+type NoteContent = {
   title: string;
   original: string;
   heading: string;
@@ -10,9 +10,13 @@ type EditionNote = {
   compareFigures?: boolean;
 };
 
-// Dated editorial additions. Their links are independent of the original
-// source list and must never change a briefing's verification or source count.
-export const notesDecember15: EditionNote[] = [
+// The reporting cut-off can be later than the archived edition. These
+// references never change the edition's verification or source count.
+function datedNotes(asOf: string, notes: NoteContent[]) {
+  return notes.map(note => ({ ...note, asOf }));
+}
+
+export const notesDecember15 = datedNotes("2026-12-15", [
   {
     title: "중국 간쑤성 지진으로 최소 62명 사망",
     original: "https://www.asiatoday.co.kr/kn/view.php?key=20261214010005736",
@@ -168,10 +172,132 @@ export const notesDecember15: EditionNote[] = [
       ["이투데이", "https://www.etoday.co.kr/news/view/2660760?trc=sub_list_news"],
     ],
   },
-];
+]);
 
-export function editionNote(story: Story) {
+export const notesDecember18 = datedNotes("2026-12-19", [
+  {
+    title: "금융위, 은행권 해킹 피해에 5대 금융지주 소집",
+    original: "https://www.fnnews.com/news/202612172157458522",
+    heading: "우리은행은 정보 건수, SC제일은행은 고객 수를 발표했어요",
+    compareFigures: true,
+    lead: "해커가 침입한 곳은 외부 업체가 우리은행에 제휴 서비스를 신청하는 시스템이었어요. 유출된 정보 1만 4,175건 가운데 1만 3,437건은 우리은행 직원, 738건은 제휴 서비스 신청인에 관한 기록이었어요.",
+    detail: [
+      "우리은행은 이름과 사용자 아이디, 전화번호, 이메일 주소가 유출됐다고 밝혔어요. 주민등록번호와 금융 정보는 유출 항목에 없었다는 게 은행 측의 설명이에요.",
+      "SC제일은행에서는 고객 236명의 인터넷뱅킹 이용자 번호와 입출금 계좌번호가 유출됐어요. 두 은행이 집계한 단위가 달라서 1만 4,175건과 236명을 더해 전체 피해 인원을 계산할 수는 없어요.",
+      "금융당국은 12월 말까지 약 580개 금융사를 대상으로 관리 목록에서 빠진 시스템이 있는지 등을 점검하고 있어요. 금융위는 12월 22일 정부서울청사에서 금융지주와 은행 관계자들을 만나 보안 대책을 어떻게 보완할지 논의할 예정이에요.",
+    ].join("\n\n"),
+    links: [
+      ["연합뉴스", "https://www.yna.co.kr/view/AKR20261217100152002?section=economy%2Fall"],
+      ["파이낸셜뉴스", "https://www.fnnews.com/news/202612172157458522"],
+    ],
+  },
+  {
+    title: "노사정, 석유화학 고용안정 지원에 합의",
+    original: "https://www.energy-news.co.kr/news/articleView.html?idxno=230719",
+    heading: "공장 일감이 줄면 운송 기사에게는 어떤 지원이 갈까요?",
+    lead: "석유화학 공장에서 생산을 줄이면 원료와 제품을 실어 나르는 일도 줄어들어요. 공장에 직접 고용되지 않은 화물차주가 이번 합의에 포함된 이유예요.",
+    detail: [
+      "경제사회노동위원회는 7월에 석유화학 산업의 고용 문제를 논의할 위원회를 꾸리고 10월에는 여수·울산·서산을 찾았어요. 공장과 협력업체에서 일하는 사람들뿐 아니라 설비를 짓는 노동자와 화물차 기사들의 얘기도 들었어요.",
+      "12월 17일 나온 합의에는 직종별로 다른 지원책이 담겼어요. 생산 협력업체가 고용유지지원금을 신청할 때는 증빙 절차를 간소화하기로 했어요. 공장 설비를 짓는 노동자에게는 기술을 익히고 관련 자격을 딸 수 있도록 직업훈련을 지원하기로 했고요.",
+      "화물차주는 불황으로 운송 일을 접고 차량을 팔 때 폐업 절차를 상담하거나 새 일자리를 찾기 위한 교육을 받을 수 있어요. 다만 소상공인 기준과 ‘희망리턴패키지’ 신청 조건을 모두 충족해야 해요. 운송 물량이 줄었다고 해서 모든 기사에게 수당이 지급되는 건 아니에요.",
+    ].join("\n\n"),
+    links: [
+      ["경제사회노동위원회", "https://m.korea.kr/briefing/pressReleaseView.do?newsId=156794233&pWise=mSub&pWiseSub=C1"],
+      ["에너지신문", "https://www.energy-news.co.kr/news/articleView.html?idxno=230719"],
+    ],
+  },
+  {
+    title: "중국 상무부 “미·중 무역 휴전 추가 연장”",
+    original: "https://www.hankyung.com/article/2026121772401",
+    heading: "관세를 없애는 것과 ‘휴전’을 연장하는 건 달라요",
+    lead: "미국이 중국산 제품에 높은 관세를 매기자 중국도 미국산 제품에 보복관세를 부과했어요. 양국이 이 가운데 일부 관세를 일정 기간 매기지 않기로 한 게 ‘무역 휴전’이에요.",
+    detail: [
+      "2025년 10월 양국 협상팀이 말레이시아 쿠알라룸푸르에서 만나고 두 정상이 부산에서 회담하면서 조건이 구체화됐어요. 중국은 희토류 수출을 재개하고 미국산 대두 같은 농산물을 사들이기로 했어요. 미국은 펜타닐 문제를 이유로 중국산 제품에 매기는 관세율을 20%에서 10%로 낮췄어요.",
+      "2026년 9월 두 정상은 휴전 기한을 두 달 늘려 2027년 1월 10일까지로 정했어요. 이어 도널드 트럼프 미국 대통령이 추가 연장을 언급했고, 12월 17일 중국 상무부도 연장을 추진한다고 밝혔어요.",
+      "수입업체가 새해에 들여올 물건의 비용을 계산하려면 유예 기간이 언제까지인지, 어떤 품목에 어떤 세율이 적용되는지 알아야 해요. 중국 측은 이날 새 만료일이나 품목별로 달라지는 조건을 공개하지 않았어요.",
+    ].join("\n\n"),
+    links: [
+      ["한국경제", "https://www.hankyung.com/article/2026121772401"],
+      ["AP통신", "https://apnews.com/article/4dc825c0b0ee818de07c81272f585936"],
+      ["연합뉴스", "https://www.yna.co.kr/view/AKR20261217160251083"],
+    ],
+  },
+  {
+    title: "유럽중앙은행, 금리 2.75%로 인상",
+    original: "https://www.mt.co.kr/world/2026/12/17/2026121722221945114",
+    heading: "시중은행이 하루 동안 돈을 맡길 때 받는 금리",
+    lead: "유럽중앙은행(ECB)이 정한 2.75%는 시중은행이 여윳돈을 중앙은행에 하룻밤 맡겼을 때 받는 이자를 연 단위로 나타낸 수치예요. 개인이 은행에 드는 예금이나 주택담보대출에 이 숫자가 그대로 적용되지는 않아요.",
+    detail: [
+      "반대로 은행이 중앙은행에서 돈을 빌릴 때는 기간에 따라 금리가 달라요. 일주일간 빌릴 때 적용하는 주요 재융자 금리는 2.90%, 하루 동안 빌리는 한계대출 금리는 3.15%가 돼요. 세 금리 모두 0.25%포인트씩 올라 12월 23일부터 적용돼요.",
+      "ECB가 주목한 건 3월에 시작된 에너지 가격 충격이 예상보다 오래 이어진다는 점이에요. 기업이 늘어난 에너지 비용을 상품과 서비스 가격에 반영하면 다른 물가까지 오를 수 있기 때문이에요.",
+      "11월의 3.7%는 한 달의 물가를 1년 전과 비교한 수치예요. ECB는 2027년 한 해 물가가 평균 3.1% 오를 것으로 내다봤어요. 중기 목표인 2%를 웃돌지만 ECB는 다음 금리를 미리 정하지 않고 회의 때마다 새 수치를 살펴 결정하겠다고 밝혔어요.",
+    ].join("\n\n"),
+    links: [
+      ["ECB 금리 결정문", "https://www.ecb.europa.eu/press/pr/date/2026/html/ecb.mp261217~97b834c192.en.html?date=20261217"],
+      ["ECB 예금금리 해설", "https://www.ecb.europa.eu/ecb-and-you/explainers/tell-me/html/what-is-the-deposit-facility-rate.en.html"],
+      ["머니투데이", "https://www.mt.co.kr/world/2026/12/17/2026121722221945114"],
+    ],
+  },
+  {
+    title: "선관위 특검, 투표록 변조 혐의 공무원 3명 구속영장 청구",
+    original: "https://www.wolyo.co.kr/news/articleView.html?idxno=322330",
+    heading: "투표용지가 부족했던 날, 투표록에는 무엇이 남았나",
+    lead: "투표용지는 유권자가 후보를 골라 기표하는 종이예요. 투표록은 투표소에서 용지를 어떻게 관리했고 투표가 어떻게 진행됐는지 남기는 공문서예요. 이번에 특검이 문제 삼은 건 선거가 끝난 뒤 이 기록에 내용을 추가한 과정이에요.",
+    detail: [
+      "특검에 따르면 일부 선관위는 선거가 끝나고 나흘에서 닷새가 지난 뒤 투표록을 다시 꺼냈어요. 특검은 이때 투표용지가 부족할 것으로 예상해 미리 대책을 요청했다는 내용 등을 덧붙인 것으로 보고 있어요. 현장에서 실제로 어떤 조치가 있었는지 확인하려면 그날 작성한 기록과 나중에 적은 내용을 구분해야 해요.",
+      "영장이 청구된 사람은 중앙선관위 직원 두 명과 시도선관위 직원 한 명이에요. 중앙선관위 직원 두 명 중 한 명은 11월 23일 법원이 구속영장을 기각한 뒤 특검이 추가 수사를 거쳐 다시 영장을 청구한 경우예요.",
+      "서울중앙지법은 12월 22일 세 사람을 차례로 심문할 예정이에요. 이 절차에서 법원이 판단하는 건 수사 과정에서 구속할 필요가 있는지예요. 영장 청구만으로 혐의가 사실로 확정되거나 선거 결과에 영향이 있었다고 볼 수는 없어요.",
+    ].join("\n\n"),
+    links: [
+      ["연합뉴스", "https://www.yna.co.kr/view/AKR20261217144651004"],
+      ["뉴시스", "https://mobile.newsis.com/view_amp.html?ar_id=NISX20261218_0003914655"],
+    ],
+  },
+  {
+    title: "EU, 틱톡에 중독 유발 설계로 약 2.8조 원 과징금",
+    original: "https://www.etnews.com/20261217000538",
+    heading: "다음 영상을 볼지 말지, 이용자가 고를 틈이 있나요?",
+    lead: "영상 한 편이 끝나면 다음 영상이 자동으로 재생되고, 화면을 밀어 올려도 목록의 끝이 보이지 않아요. 유럽연합 집행위원회는 여기에 이용자별 추천까지 맞물리면 시청을 그만둘지 스스로 결정할 기회가 줄어든다고 봤어요.",
+    detail: [
+      "틱톡에는 사용 시간을 제한하는 기능이 있지만 집행위는 실제로 과도한 시청을 줄이기엔 부족하다고 판단했어요. 특히 청소년이 밤늦게까지 영상을 보느라 수면에 지장을 받을 위험을 지적했어요.",
+      "집행위는 2024년 2월 정식 조사에 착수한 뒤 2026년 2월 잠정 판단을 발표했어요. 이후 틱톡에 의견을 낼 기회를 주고 12월 17일 과징금 19억 1,000만 유로를 부과했어요. 틱톡은 자사가 제안한 개선책을 집행위가 외면했다며 EU 법원에 항소하겠다고 밝혔어요.",
+      "집행위가 요구한 조치에는 무한 스크롤을 끄고 시청 도중 쉬는 시간을 두는 것, 미성년자의 심야 이용을 막는 것이 포함돼요. 틱톡은 이런 위험을 어떻게 줄일지 2027년 5월 말까지 개선 계획을 내야 해요. 이 기한은 계획을 제출할 시점이지 앱의 변경을 마칠 날짜는 아니에요.",
+    ].join("\n\n"),
+    links: [
+      ["EU 집행위원회", "https://ec.europa.eu/commission/presscorner/detail/en/ip_26_2854"],
+      ["전자신문", "https://www.etnews.com/20261217000538"],
+    ],
+  },
+  {
+    title: "FIFA, 2030 월드컵 48개국 체제 유지",
+    original: "https://www.sportschosun.com/football/2026-12-17/202612170100105020008098",
+    heading: "아시아에 배정된 ‘8.5장’, 왜 반 장일까요?",
+    lead: "아시아 예선을 통해 여덟 팀은 월드컵 본선에 바로 올라가요. 한 팀은 다른 대륙 대표들과 한 번 더 경쟁할 자격을 얻어요. 이 기회를 흔히 ‘반 장’이라고 불러요. 아시아에서 아홉 팀이 출전하려면 마지막 한 팀이 두 경기를 연달아 이겨야 해요.",
+    detail: [
+      "2030년 3월 열리는 대륙 간 플레이오프에는 아프리카와 남미에서 두 팀씩, 아시아와 유럽, 북중미카리브해, 오세아니아에서 한 팀씩 나와요. 여덟 팀이 네 팀씩 두 갈래로 나뉘어 준결승과 결승을 치르고, 각 결승의 승자만 본선에 올라가요.",
+      "대진을 짤 때는 참가 여덟 팀 가운데 FIFA 세계 랭킹이 가장 높은 두 팀을 서로 다른 쪽에 배치해요. 남미 두 팀이 서로 맞붙거나 아프리카 두 팀끼리 만나는 일도 없도록 대진을 나눠요.",
+      "나머지 본선 직행권 46장에는 개최국 여섯 나라의 몫이 들어 있어요. 스페인·포르투갈·모로코와 대회 100주년 기념 경기를 여는 아르헨티나·파라과이·우루과이가 자동 출전해요. 이 때문에 남미에 배정된 직행권 여섯 장 중 예선에서 가릴 몫은 세 장이에요.",
+    ].join("\n\n"),
+    links: [
+      ["FIFA 평의회", "https://inside.fifa.com/organisation/fifa-council/media-releases/council-important-updates-competitions-major-boost-football-development"],
+      ["스포츠조선", "https://www.sportschosun.com/football/2026-12-17/202612170100105020008098"],
+    ],
+  },
+]);
+
+export function editionNote(story: Story, date?: string) {
   if (story.corrections?.length || !["VERIFIED", "DEVELOPING"].includes(story.verificationStatus)) return;
-  return notesDecember15.find(note => note.title === story.title &&
-    story.sources.some(source => source.url === note.original && source.publishedAt?.startsWith("2026-12-14T")));
+  // Only the original December 15 reader supported an undated lookup.
+  const editionDate = date ?? "2026-12-15";
+  const notes = editionDate === "2026-12-18" ? notesDecember18 :
+    editionDate === "2026-12-15" ? notesDecember15 : undefined;
+  if (!notes) return;
+
+  const midnight = Date.parse(editionDate + "T00:00:00+09:00");
+  const previousMidnight = midnight - 24 * 60 * 60 * 1000;
+  return notes.find(note => note.title === story.title && story.sources.some(source => {
+    if (source.url !== note.original || !source.publishedAt || !/T.*(?:Z|[+-]\d{2}:\d{2})$/.test(source.publishedAt)) return false;
+    const published = Date.parse(source.publishedAt);
+    return published >= previousMidnight && published < midnight;
+  }));
 }

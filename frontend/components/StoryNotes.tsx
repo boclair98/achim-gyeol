@@ -3,21 +3,21 @@ import { ArrowUpRight, BookOpen, ChevronDown, MessageCircleQuestion } from "luci
 import { earlierEditions, readerQuestion } from "@/lib/reading-context";
 import type { Story } from "@/lib/briefing";
 import { safeNewsUrl } from "@/lib/daily-letter";
-import { articleEvidence, corroboratedStatements, relatedGlossaryTerm, showAdditionalFigures, storyPreview } from "@/lib/received-reading";
+import { composeFullArticle, articleEvidence, corroboratedStatements, relatedGlossaryTerm, showAdditionalFigures } from "@/lib/received-reading";
 import { editionNote } from "@/lib/newsletter/edition-notes";
 import { explainHeadline, transitExample } from "@/lib/reading-guide";
 import styles from "./StoryNotes.module.css";
 
-export function articlePreview(story: Story) {
-  const note = editionNote(story);
-  if (note) return { text: note.lead, caution: !!note.compareFigures };
-  return storyPreview(story);
+export function storyAngle(story: Story, date?: string) {
+  if (story.corrections?.length) return composeFullArticle(story).body[0];
+  if (story.verificationStatus === "CONFLICTING") return composeFullArticle(story).cautions[0];
+  return editionNote(story, date)?.heading;
 }
 
 export function EditionContext({ note }: { note: ReturnType<typeof editionNote> }) {
   if (!note) return null;
   return <section className={styles.followup} aria-label="추가 보도" data-reading-section={note.heading}>
-    <span className={styles.kicker}>{note.compareFigures ? "수치 비교" : "추가 보도"} · <time dateTime="2026-12-15">2026년 12월 15일 기준</time></span>
+    <span className={styles.kicker}>{note.compareFigures ? "수치 비교" : "추가 보도"} · <time dateTime={note.asOf}>{note.asOf.replace(/^(\d+)-(\d+)-(\d+)$/, "$1년 $2월 $3일")} 기준</time></span>
     <h2>{note.heading}</h2>
     <p>{note.lead}</p>
     {note.detail.split("\n\n").map(paragraph => <p key={paragraph}>{paragraph}</p>)}

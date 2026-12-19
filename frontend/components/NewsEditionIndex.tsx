@@ -4,7 +4,7 @@ import { useMemo, useRef, useState, type MouseEventHandler } from 'react';
 import { ArrowDown, ArrowRight, Check, ChevronRight, Search, X } from 'lucide-react';
 import { briefingCategoryOrder, type Briefing, type Story } from '@/lib/briefing';
 import { confirmationLabel, defaultEditionView, editionPageSize, editionSourceCount, filterEditionStories, koreaToday, type EditionView } from '@/lib/daily-letter';
-import { articleImage, articlePreview } from './StoryNotes';
+import { articleImage, storyAngle } from './StoryNotes';
 import styles from './DailyBriefingLetter.module.css';
 
 type IndexProps = {
@@ -58,7 +58,7 @@ export function NewsEditionIndex({ briefing, view, matches, read, missingStory, 
       </div>
     </header>
     {missingStory && <p className={styles.missingStory} role="status">이 링크의 기사는 현재 편에서 찾을 수 없어요. 아래 목록에서 다시 찾아보세요.</p>}
-    {lead && <EditionSpotlight lead={lead} stories={briefing.stories} read={read} onStoryLink={onStoryLink} />}
+    {lead && <EditionSpotlight date={briefing.briefingDate} lead={lead} stories={briefing.stories} read={read} onStoryLink={onStoryLink} />}
     <section id="mail-contents" tabIndex={-1} className={styles.contents} aria-labelledby="edition-list-title">
       <header className={styles.listHeader}>
         <div>
@@ -82,7 +82,7 @@ export function NewsEditionIndex({ briefing, view, matches, read, missingStory, 
             </div>
             <NewsThumbnail story={story} />
             <ChevronRight className={styles.listArrow} size={17} aria-hidden="true" />
-            <ArticlePreview story={story} />
+            <StoryAngle story={story} date={briefing.briefingDate} />
           </a>
         </li>)}
       </ul>}
@@ -95,13 +95,12 @@ export function NewsEditionIndex({ briefing, view, matches, read, missingStory, 
   </>;
 }
 
-function ArticlePreview({ story }: { story: Story }) {
-  const preview = articlePreview(story);
-  if (!preview) return null;
-  return <p>{preview.caution && <><b className={styles.cautionLabel}>확인할 점</b>{' '}</>}{preview.text}</p>;
+function StoryAngle({ story, date }: { story: Story; date?: string }) {
+  const heading = storyAngle(story, date);
+  return heading ? <p>{heading}</p> : null;
 }
 
-function EditionSpotlight({ lead, stories, read, onStoryLink }: Pick<IndexProps, 'read' | 'onStoryLink'> & { lead: Story; stories: Story[] }) {
+function EditionSpotlight({ date, lead, stories, read, onStoryLink }: Pick<IndexProps, 'read' | 'onStoryLink'> & { date?: string; lead: Story; stories: Story[] }) {
   const related = useMemo(() => {
     const rest = stories.filter(story => story.id !== lead.id);
     const manySources = filterEditionStories(rest, { query: '', category: '', order: 'sources' }).filter(story => editionSourceCount(story) >= 3);
@@ -113,7 +112,7 @@ function EditionSpotlight({ lead, stories, read, onStoryLink }: Pick<IndexProps,
         <div className={styles.featureCopy}>
           <ArticleMeta story={lead} isRead={read.has(lead.id)} />
           <h2><a id={`feature-title-${lead.id}`} href={articleFragment(lead)} onClick={onStoryLink}>{lead.title}</a></h2>
-          <ArticlePreview story={lead} />
+          <StoryAngle story={lead} date={date} />
           <div className={styles.featureActions}>
             <a id={`feature-read-${lead.id}`} className={styles.primaryLink} href={articleFragment(lead)} onClick={onStoryLink}>기사 읽기 <ArrowRight size={16} aria-hidden="true" /></a>
             <a className={styles.indexJump} href="#mail-contents">전체 기사 <ArrowDown size={15} aria-hidden="true" /></a>

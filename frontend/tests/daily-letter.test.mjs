@@ -73,6 +73,9 @@ test('production route uses the live edition and preserves sharing and article a
   assert.match(index, /id="mail-contents"/);
   assert.match(reader, /href="#mail-contents"/);
   assert.match(reader, /if \(locationDate.current === requested\) return/);
-  assert.match(css, /height: auto; object-fit: contain/);
+  const articleCss = await readFile(new URL('../components/ArticleBody.module.css', import.meta.url), 'utf8');
+  assert.match(reader, /<ArticleBody /);
+  assert.match(articleCss, /\.photo img\s*\{[^}]*height: auto;[^}]*object-fit: contain/);
+  assert.doesNotMatch(articleCss, /line-clamp|text-overflow:\s*ellipsis/);
   assert.doesNotMatch(css, /line-clamp|text-overflow:\s*ellipsis|(?:^|[;{])\s*height:\s*100vh/);
 });

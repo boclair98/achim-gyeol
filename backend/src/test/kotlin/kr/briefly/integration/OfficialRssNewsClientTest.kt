@@ -22,6 +22,32 @@ class OfficialRssNewsClientTest {
     private fun rss(vararg items: String) = "<rss><channel>${items.joinToString("")}</channel></rss>".toByteArray()
 
     @Test
+    fun `추가 호출 없이 완결된 본문을 고르고 긴 예외 문장은 중간에서 자르지 않는다`() {
+        val feed = OfficialFeed("기관", "https://agency.example/rss", setOf("society"))
+        val opening = "주말에도 응급실이 문을 연다. 평일과 달리 예약이 필요하지 않다."
+        val short = "야간 진료는 기존과 같다."
+        val tail = "검토 중인 대상은 ".repeat(160) + "포함하지 않는다."
+        fun entry(id: String, content: String) = item("지역 응급 진료", "202612141501", "/$id", short)
+            .replace("</item>", "$content</item>")
+        var calls = 0
+        val client = OfficialRssNewsClient(listOf(feed)) {
+            calls++
+            rss(
+                entry("body", """<content:encoded xmlns:content="http://purl.org/rss/1.0/modules/content/"><![CDATA[
+                    <script>가짜 보도</script><p>$opening</p><p>$tail</p>]]></content:encoded>"""),
+                entry("alternative", "<summary>$opening</summary>"),
+                entry("incomplete", "<description>$tail</description>"),
+                entry("unrelated", """<other:encoded xmlns:other="urn:other">$opening</other:encoded>"""),
+            )
+        }
+        val rows = client.searchForDate("지역 응급 진료", date, zone)
+        assertThat(calls).isOne()
+        assertThat(rows.associate { it.originalUrl.substringAfterLast('/') to it.description }).isEqualTo(
+            mapOf("body" to opening, "alternative" to opening, "incomplete" to short, "unrelated" to short),
+        )
+    }
+
+    @Test
     fun `기본 피드 여섯 곳을 날짜당 한 번만 읽고 기관마다 다른 시각과 본문 표기를 정리한다`() {
         val calls = mutableListOf<String>()
         val client = OfficialRssNewsClient(officialFeeds) { url ->

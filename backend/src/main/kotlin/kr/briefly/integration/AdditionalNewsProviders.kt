@@ -292,11 +292,9 @@ class OfficialRssNewsClient internal constructor(
             val url = articleLink(feed.url, item.childText("link")) ?: return@mapNotNull null
             val title = item.childText("title").cleanHtml()
             if (title.isBlank()) return@mapNotNull null
-            val description = item.childTexts("description").maxByOrNull(String::length).orEmpty().cleanHtml()
-                .takeUnless { it == "EMPTY_CLOB()" }.orEmpty().take(1400)
             CollectedArticle(
                 title = title,
-                description = description,
+                description = item.articleEvidence(title),
                 originalUrl = url,
                 publishedAt = publishedAt,
                 publisher = feed.publisher,
@@ -368,6 +366,28 @@ class OfficialRssNewsClient internal constructor(
         }.getOrNull()
     }
 
+    // Use only text already supplied by this feed. Do not fetch the article,
+    // linked media or external HTML resources as a side effect of selection.
+    private val hiddenBlocks = Regex("""(?is)<(script|style|noscript)\b[^>]*>.*?</\1\s*>""")
+    private val sentenceEnd = Regex("""[.!?。！？][”’"']?(?=\s|$)""")
+
+    private fun Element.articleEvidence(title: String): String = (0 until childNodes.length).asSequence()
+        .mapNotNull { childNodes.item(it) as? Element }
+        .filter { node ->
+            node.localName == "description" || node.localName == "summary" ||
+                (node.localName == "encoded" && node.namespaceURI == "http://purl.org/rss/1.0/modules/content/")
+        }
+        .map { it.textContent.cleanHtml() }
+        .filterNot { it == "EMPTY_CLOB()" || it == title }
+        .mapNotNull { passage ->
+            if (passage.length <= 1400) passage else {
+                // Never turn a long exception or negation into a bare assertion.
+                sentenceEnd.findAll(passage).takeWhile { it.range.last < 1400 }.lastOrNull()
+                    ?.let { passage.take(it.range.last + 1) }
+            }
+        }
+        .maxByOrNull(String::length).orEmpty()
+
     private fun Element.childText(localName: String): String = childTexts(localName).firstOrNull().orEmpty()
 
     private fun Element.childTexts(localName: String): List<String> = (0 until childNodes.length).mapNotNull { index ->
@@ -392,7 +412,9 @@ class OfficialRssNewsClient internal constructor(
         }
     }
 
-    private fun String.cleanHtml(): String = HtmlUtils.htmlUnescape(HtmlUtils.htmlUnescape(this).replace(Regex("<[^>]+>"), " "))
+    private fun String.cleanHtml(): String = HtmlUtils.htmlUnescape(
+        HtmlUtils.htmlUnescape(this).replace(hiddenBlocks, " ").replace(Regex("<[^>]+>"), " "),
+    )
         .replace(Regex("\\s+"), " ")
         .trim()
 }

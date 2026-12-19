@@ -1,13 +1,13 @@
 .app {
-  --title: #191f28;
-  --ink: #333d4b;
-  --muted: #586575;
+  --title: #171f2b;
+  --ink: #334155;
+  --muted: #556473;
   --gutter: clamp(18px, 5vw, 48px);
-  --action: #087663;
+  --action: #07694f;
   --brand: var(--achim-brand);
   --focus: var(--achim-focus);
   --paper: var(--achim-paper);
-  --line: #e5eaf0;
+  --line: #e0e8e4;
   --line-strong: #cbd4de;
   --wash: #f4f7fa;
   --highlight: #e2fbf2;
@@ -175,24 +175,9 @@
 .story:focus-visible > h1::before { content: ""; position: absolute; inset: .15em auto .15em -11px; border-left: 4px solid var(--action); border-radius: 3px; }
 .story > h1 { font-size: var(--letter-title); font-weight: 700; line-height: 1.34; letter-spacing: -.03em; }
 .story :is(h2,h3) { font-size: clamp(19px, 2.2vw, 22px); font-weight: 700; line-height: 1.45; margin-bottom: 10px; letter-spacing: -.025em; }
-.cautionLabel { color: var(--warning-ink); margin-right: 3px; font-size: 14px; font-weight: 600; }
-.story .sourceJump { display: block; min-height: 44px; margin-top: 8px; padding: 8px 14px; border-radius: 12px; background: var(--wash); color: var(--action); font-size: 15px; font-weight: 600; }
+.story .sourceJump { display: block; margin-bottom: 18px; min-height: 44px; margin-top: 8px; padding: 8px 14px; border-radius: 12px; background: var(--wash); color: var(--action); font-size: 15px; font-weight: 600; }
 .story .sourceJump:hover { background: var(--highlight); text-decoration: underline; }
 .storyFooter h2 { width: 100%; margin-top: 10px; }
-.lead, .uncertainty { margin-top: 24px; padding: 18px clamp(16px, 3vw, 24px); border-radius: 16px; }
-.lead { background: var(--wash); }
-.lead p + p, .uncertainty p + p { margin-top: 12px; }
-.lead p { font-size: var(--letter-prose); font-weight: 600; line-height: 1.75; }
-.photo { margin: 32px 0 0 !important; }
-.photo img { display: block; width: 100%; height: auto; object-fit: contain; border-radius: 14px; max-height: min(72svh, 510px); }
-.photo figcaption { margin-top: 10px; text-align: center; color: var(--muted); font-size: 14px; line-height: 1.6; }
-.explanation, .importance, .background, .context { margin-top: 32px; }
-.story :is(.explanation,.importance,.background,.context) p { font-size: var(--letter-prose); line-height: 1.75; white-space: pre-line; }
-.story :is(.explanation,.importance,.background,.context) p + p { margin-top: 20px; }
-.uncertainty { background: var(--warning-surface); }
-.uncertainty p { font-size: var(--letter-context); line-height: 1.75; color: var(--warning-ink); }
-.uncertainty h2 { color: var(--warning-ink); font-size: 16px; margin-bottom: 6px; }
-.uncertainty time { display: block; font-size: 14px; margin-top: 6px; }
 .storyFooter { margin-top: 28px; display: flex; flex-wrap: wrap; align-items: start; gap: 0 16px; border-top: 1px solid var(--line); padding-top: 6px; }
 .sources { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; }
 .sources a, .returnLink { min-height: 44px; padding: 10px 0; font-size: 15px; font-weight: 600; text-decoration: underline; line-height: 24px; }

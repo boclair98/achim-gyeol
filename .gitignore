@@ -25,3 +25,13 @@ __pycache__
 .idea/
 .stitch/
 frontend/.stitch/
+*.db
+*.db-wal
+*.db-shm
+*.jks
+*.p8
+*.crt
+*.cer
+*.token
+.vscode/
+uploads/

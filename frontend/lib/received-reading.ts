@@ -230,8 +230,17 @@ function separateReport(sentence: string, headline: string, summary: string[]) {
   });
 }
 
+// A date such as "2026. 12. 18." is not three paragraphs. Only trust
+// sentence boundaries that reproduce the published copy verbatim.
+function publishedSentences(story: Story) {
+  const lines = Array.isArray(story.claims)
+    ? story.claims.flatMap(claim => typeof claim?.statement === "string" ? [claim.statement.trim()] : []).filter(Boolean)
+    : [];
+  return lines.length && lines.join(" ") === story.summary?.trim() ? lines : sentences(story.summary);
+}
+
 export function articleEvidence(story: Story) {
-  const summary = sentences(story.summary);
+  const summary = publishedSentences(story);
   return (Array.isArray(story.claims) ? story.claims : []).filter(claim =>
     typeof claim?.statement === "string" && claim.statement.trim() && Array.isArray(claim.sources) &&
     (story.corrections?.length ? summary.includes(claim.statement.trim()) : !separateReport(claim.statement, story.title, summary)));
@@ -350,10 +359,10 @@ function headlineRecaps(headline: string) {
   return headline ? [headline, ...clauses] : [];
 }
 
-export function composeReceivedReading(story: Story) {
+function prepareReading(story: Story) {
   const headline = story.title.trim();
   const corrected = !!story.corrections?.length;
-  const published = sentences(story.summary);
+  const published = publishedSentences(story);
   const supplemental: string[] = [];
   const partition = (items: string[]) => items.filter(sentence => {
     if (!separateReport(sentence, headline, published)) return true;
@@ -385,6 +394,35 @@ export function composeReceivedReading(story: Story) {
     ((currentLead || figureWarning.test(item)) && !containsQuantity(item))));
   const cautions = unique([...notes, ...all.filter(isCaveat)], []);
   const ordinary = (items: string[]) => items.filter(item => !isCaveat(item) && !cautions.some(note => alreadySaid(item, note)));
+  return { headline, corrected, supplemental, summary, lead, plain, background, impact, watch, cautions, unique, ordinary };
+}
+
+/** Preserve the published order. A push excerpt is not another paragraph.
+ * Corrections and unsupported comparisons use the same safeguards as the list. */
+export function composeFullArticle(story: Story) {
+  const { summary, lead, plain, background, impact, watch, cautions, supplemental, unique, ordinary } = prepareReading(story);
+  const seen: string[] = [];
+  const take = (items: string[]) => unique(ordinary(items), seen);
+  const fallback = lead.filter(item => !(containsQuantity(item) &&
+    (story.verificationStatus === "CONFLICTING" || cautions.some(note => figureWarning.test(note)))));
+  const body = take(summary.length ? summary : fallback);
+  const explanation = take(plain);
+  const context = take(background);
+  const significance = take(impact);
+  const next = take(watch);
+  // Older editions sometimes stored additional verified facts only in claims.
+  // Keep disputed figures, stale claims and unrelated attributions in evidence.
+  const extra = story.verificationStatus === "VERIFIED" && !story.corrections?.length && !cautions.length
+    ? take(corroboratedStatements(story))
+    : [];
+  return {
+    body, explanation, background: context, impact: significance, watch: next,
+    extra, supplemental, cautions,
+  };
+}
+
+export function composeReceivedReading(story: Story) {
+  const { headline, corrected, supplemental, summary, lead, plain, background, impact, watch, cautions, unique, ordinary } = prepareReading(story);
   const contextFacts = [...impact, ...watch].filter(text =>
     !/확인해|확인할 필요|살펴볼 필요|유의해/u.test(text) && (containsQuantity(text) || /적용|대상|시행|면제|제외/u.test(text)));
   const coreCopy = ordinary([...lead, ...summary, ...plain, ...contextFacts]);

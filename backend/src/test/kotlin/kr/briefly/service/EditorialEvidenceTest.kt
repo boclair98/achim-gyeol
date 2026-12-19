@@ -23,6 +23,31 @@ class EditorialEvidenceTest {
     private val published = OffsetDateTime.parse("2026-11-05T18:20:00+09:00")
 
     @Test
+    fun `여섯 곳을 고를 때 기관 자료와 새로운 조건을 설명한 후순위 보도를 함께 포함한다`() {
+        val title = "광역버스 환급 지원 확대"
+        val official = article("https://mois.go.kr/notice", title, "")
+        val short = (1..7).map { article("https://paper$it.example/news", title, "환급을 확대한다.") }
+        val detailed = article("https://daily.example/news", title, "신청자는 주민등록상 거주지를 확인해야 한다. 야간 노선은 제외된다.")
+        val selected = ArticleClusterer().cluster(Category.SOCIETY, short + detailed + official).single().articles
+        assertThat(selected).hasSize(6).startsWith(official, detailed)
+    }
+
+    @Test
+    fun `저장 한도를 넘긴 원고와 인용은 문장 끝 조건을 자르지 않고 보류한다`() {
+        val base = summary()
+        val longText = "지원 대상은 ".repeat(180) + "확정되지 않았다."
+        for (input in listOf(
+            base.copy(summary = longText),
+            base.copy(keyFacts = base.keyFacts + AiFact(longText, listOf("S1", "S2"))),
+        )) {
+            val (result, edition, review) = generate(reports(), input)
+            assertThat(result.generationWarnings.joinToString()).contains("저장 가능한 길이")
+            assertThat(edition.stories).isEmpty()
+            assertThat(review).isEmpty()
+        }
+    }
+
+    @Test
     fun `다른 주소에 같은 긴 원고가 실려도 두 번째 매체의 독립 근거로 세지 않는다`() {
         val title = "광역버스 환급 지원 확대"
         val description = "광역버스 환급 신청을 다음 달부터 받는다. 주민등록 기준 거주지를 확인하며, 신청자에게는 심사를 마친 다음 달에 결과를 알린다."

@@ -5,13 +5,11 @@ import Link from "next/link";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Bell, CalendarDays, Check, ChevronDown, Mail, RefreshCw } from "lucide-react";
 import type { Briefing, Story } from "@/lib/briefing";
 import { confirmationLabel, fragmentStoryId, koreaToday, safeNewsUrl, validEditionDate } from "@/lib/daily-letter";
-import { composeReceivedReading } from "@/lib/received-reading";
-import { editionNote } from "@/lib/newsletter/edition-notes";
-import { editionLeadIndexes } from "@/lib/newsletter/edition-leads.mjs";
+import { ArticleBody } from "./ArticleBody";
 import { readReceivedStorage, receivedApiBase, receivedDeviceHeaders, useReceivedEdition, writeReceivedStorage, type ReceivedEditionResult } from "@/lib/use-received-edition";
 import { restoreRow } from "@/lib/restore-row";
 import { ArticleNavigation } from "./ArticleNavigation";
-import { articleDate, articleImage, PreviousCoverage, readingExample, SourceSentences, articlePreview, ClaimDetails, EditionContext, ReadingGuide, SourcePublication, SourceRole, citedLinks } from "./StoryNotes";
+import { storyAngle, articleDate, articleImage, SourceSentences, SourcePublication, SourceRole, citedLinks } from "./StoryNotes";
 import styles from "./ReceivedBriefing.module.css";
 
 const contentsId = "received-contents";
@@ -121,7 +119,6 @@ function ReceivedEdition({ briefing, fragment, report }: { briefing: Briefing; f
   const category = categoryCounts.size > 1 && categoryCounts.has(requestedCategory) ? requestedCategory : "";
   const inSection = (item: Story) => !category || (item.category.trim() || "기타") === category;
   const sectionStories = category ? stories.filter(inSection) : stories;
-  const editionLeads = editionLeadIndexes(stories);
   const readRef = useRef(read);
   const [font, setFont] = useState<FontSize>(() => {
     const saved = readReceivedStorage(fontKey);
@@ -237,26 +234,26 @@ function ReceivedEdition({ briefing, fragment, report }: { briefing: Briefing; f
       {fragment.startsWith("#news-") && <p className={styles.notice} role="status">이 뉴스레터에서 해당 기사를 찾지 못했어요. 아래 목록을 확인해 주세요.</p>}
       <ol id="received-story-list" className={styles.storyList}>
         {stories.map((item, index) => inSection(item) && <ReceivedStoryRow key={item.id} story={item} index={index}
-          showTeaser={category ? item === sectionStories[0] : editionLeads.has(index)}
+          date={briefingDate}
           opened={read.has(item.id)} onOpen={rememberOpener} />)}
       </ol>
     </section>
   </>;
 }
 
-function ReceivedStoryRow({ story, index, showTeaser, opened, onOpen }: {
-  story: Story; index: number; showTeaser: boolean; opened: boolean; onOpen: (event: MouseEvent<HTMLAnchorElement>, id: number) => void;
+function ReceivedStoryRow({ story, index, date, opened, onOpen }: {
+  story: Story; index: number; date?: string; opened: boolean; onOpen: (event: MouseEvent<HTMLAnchorElement>, id: number) => void;
 }) {
   const confidence = confirmationLabel(story);
   const lead = index === 0;
   const metaId = `received-meta-${story.id}`;
   const titleId = `received-title-${story.id}`;
-  const teaser = showTeaser || editionNote(story)?.compareFigures ? articlePreview(story) : undefined;
+  const angle = storyAngle(story, date);
   const sources = story.sources.filter(source => safeNewsUrl(source.url));
-  const teaserId = `received-teaser-${story.id}`;
+  const angleId = `received-angle-${story.id}`;
   return <li className={lead ? styles.leadItem : undefined}>
     <a href={storyAnchor(story.id)} id={rowId(story.id)} className={styles.row}
-      aria-labelledby={titleId} aria-describedby={teaser ? `${metaId} ${teaserId}` : metaId}
+      aria-labelledby={titleId} aria-describedby={angle ? `${metaId} ${angleId}` : metaId}
       onClick={event => onOpen(event, story.id)} data-received-story={story.id} data-lead={lead}
       data-has-photo={lead && !!articleImage(story)}>
       <span className={styles.rowText}>
@@ -271,9 +268,7 @@ function ReceivedStoryRow({ story, index, showTeaser, opened, onOpen }: {
           <strong id={titleId}>{story.title}</strong>
           {!lead && <StoryThumbnail story={story} />}
         </span>
-        {teaser && <span className={styles.teaser} id={teaserId} data-edition-lead-note>
-          {teaser.caution && <b>확인할 점</b>}{teaser.text}
-        </span>}
+        {angle && <span className={styles.angle} id={angleId}>{angle}</span>}
         <span className={styles.rowFooter}>
           {sources.length > 0 && <span className={styles.rowSources}>{sourceLabel(story)}</span>}
           <span className={styles.rowAction}>기사 읽기 <ArrowRight size={17} aria-hidden="true" /></span>
@@ -304,22 +299,12 @@ function sourceLabel(story: Story) {
 function ReceivedStory({ story, dateLabel, date, position, total, scope, publicHref, canReport }: {
   story: Story; dateLabel: string; date?: string; position: number; total: number; scope: string; publicHref: string; canReport: boolean;
 }) {
-  const { keyPoints, explanation, hasPlainExplanation, rest, background, impact, watch, cautions, supplemental } = composeReceivedReading(story);
   const cited = citedLinks(story);
-  const example = readingExample(story);
-  const note = editionNote(story);
   const confidence = confirmationLabel(story);
-  const displayedCautions = cautions.length ? cautions : story.verificationStatus === "CONFLICTING"
-    ? ["출처가 서로 다르게 전한 부분이 있어요. 아래 원문을 함께 확인해 주세요."] : [];
   const sources = story.sources.flatMap(source => {
     const href = safeNewsUrl(source.url);
     return href ? [{ href, publisher: source.publisher, publishedAt: source.publishedAt, primary: source.primarySource === true }] : [];
   });
-  const contextTopics = [
-    background.length ? "배경" : null,
-    impact.length ? "중요한 이유" : null,
-    watch.length ? "앞으로 확인할 점" : null,
-  ].filter((topic): topic is string => topic !== null);
   const sourcesHeading = useRef<HTMLHeadingElement>(null);
   return <article id={`news-${story.id}`} tabIndex={-1} aria-labelledby={`received-headline-${story.id}`} className={styles.story}>
     <div className={styles.articleMeta}>
@@ -334,45 +319,7 @@ function ReceivedStory({ story, dateLabel, date, position, total, scope, publicH
         sourcesHeading.current?.scrollIntoView({ block: "start", behavior: "instant" });
       }}>원문 {sources.length}건 보기 <ArrowDown size={16} aria-hidden="true" /></button>}
     </div>
-    {!!story.corrections?.length && <section className={styles.storySection} data-reading-section="바로잡은 내용">
-      <h2>바로잡은 내용</h2>
-      {story.corrections.map((correction, index) => <p key={index}>{correction.reason} <SourcePublication value={correction.correctedAt} correction /></p>)}
-    </section>}
-    {!!keyPoints.length && <section className={styles.takeaway} aria-labelledby="received-takeaway">
-      <h2 id="received-takeaway">핵심 내용</h2>
-      {keyPoints.length === 1 ? <p>{keyPoints[0]}</p> : <ul>{keyPoints.map(point => <li key={point}>{point}</li>)}</ul>}
-    </section>}
-    {example && <ReadingGuide story={story} example={example} />}
-    {!!explanation.length && <StorySection label={hasPlainExplanation ? "쉽게 풀어 보면" : "주요 내용"} paragraphs={explanation} />}
-    <EditionContext note={note} />
-    {!!displayedCautions.length && <aside className={styles.caveat} aria-labelledby="received-caveat" data-reading-section={note ? "발행 당시 확인할 점" : "확인할 점"}>
-      <h2 id="received-caveat">{note ? "발행 당시 확인할 점" : "확인할 점"}</h2>
-      {displayedCautions.map(note => <p key={note}>{note}</p>)}
-    </aside>}
-    {!!rest.length && <StorySection label="보도 내용" paragraphs={rest} />}
-    {!example && <ReadingGuide story={story} />}
-    {!!contextTopics.length && <details className={styles.moreContext} open data-reading-section="뉴스의 맥락">
-      <summary>
-        <span className={styles.contextSummaryText}>
-          <strong>이 뉴스의 맥락</strong>
-        </span>
-        <span className={styles.contextControl}>
-          <span className={styles.contextAction}>
-            <span className={styles.contextCollapse}>접기</span>
-            <span className={styles.contextExpand}>펼치기</span>
-          </span>
-          <ChevronDown size={20} aria-hidden="true" />
-        </span>
-      </summary>
-      <div className={styles.contextBody}>
-        <StorySection label="배경" paragraphs={background} />
-        <StorySection label="중요한 이유" paragraphs={impact} />
-        <StorySection label="앞으로 확인할 점" paragraphs={watch} />
-      </div>
-    </details>}
-    <PreviousCoverage story={story} date={date} />
-    <ReceivedPhoto story={story} />
-    <ClaimDetails label="근거 확인" story={story} supplemental={supplemental} />
+    <ArticleBody story={story} date={date} evidenceLabel="근거 확인" />
     <footer className={styles.articleFooter}>
       {!!sources.length && <section aria-labelledby="received-sources">
         <h2 id="received-sources" data-reading-section="원문과 출처" tabIndex={-1} ref={sourcesHeading}>원문과 출처</h2>
@@ -389,13 +336,6 @@ function ReceivedStory({ story, dateLabel, date, position, total, scope, publicH
       </Link>}
     </footer>
   </article>;
-}
-
-function StorySection({ label, paragraphs }: { label: string; paragraphs: string[] }) {
-  if (!paragraphs.length) return null;
-  return <section className={styles.storySection}><h2>{label}</h2>
-    {paragraphs.map(text => <p key={text}>{text}</p>)}
-  </section>;
 }
 
 function ReceivedPhoto({ story, className }: { story: Story; className?: string }) {

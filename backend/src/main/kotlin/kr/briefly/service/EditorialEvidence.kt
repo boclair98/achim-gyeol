@@ -58,6 +58,30 @@ internal fun distinctReports(articles: List<CollectedArticle>): List<CollectedAr
         .toList()
 }
 
+private val evidenceWord = Regex("""[\p{L}\p{N}]{2,}""")
+
+/** After corrections and duplicate checks, choose complementary reporting
+ * within the existing six-source budget. Count each word only once; long
+ * repetitions of a headline must not displace an independent explanation. */
+internal fun selectArticleEvidence(independent: List<CollectedArticle>): List<CollectedArticle> {
+    if (independent.size <= 6) return independent
+    val remaining = independent.associateWith { article ->
+        val titleWords = evidenceWord.findAll(article.title).map { it.value }.toSet()
+        evidenceWord.findAll(article.description).map { it.value }.filterNot(titleWords::contains).toSet()
+    }.toMutableMap()
+    val covered = mutableSetOf<String>()
+    return List(6) {
+        val next = remaining.keys.maxWith(
+            compareBy<CollectedArticle> { isPrimaryNewsSource(it.originalUrl) }
+                .thenBy { remaining.getValue(it).count { word -> word !in covered }.coerceAtMost(40) }
+                .thenBy(CollectedArticle::editorialPriority),
+        )
+        covered.addAll(remaining.getValue(next))
+        remaining.remove(next)
+        next
+    }
+}
+
 internal data class CitedFact(val statement: String, val sourceIndexes: List<Int>)
 
 private val sourceRef = Regex("""S[1-9]\d*""")

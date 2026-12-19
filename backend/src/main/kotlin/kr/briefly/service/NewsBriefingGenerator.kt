@@ -14,6 +14,7 @@ import kr.briefly.integration.CollectedArticle
 import kr.briefly.integration.EditorialCandidate
 import kr.briefly.integration.NewsProvider
 import kr.briefly.integration.PreviousNewsContext
+import kr.briefly.integration.requireArticleFitsStorage
 import kr.briefly.repository.BriefingEditionRepository
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
@@ -225,7 +226,7 @@ class ArticleClusterer {
             val groupedArticles = group.map(IndexedArticle::article)
             val independent = distinctReports(groupedArticles)
             if (independent.size < 2) return@mapNotNull null
-            val selected = independent.take(6)
+            val selected = selectArticleEvidence(independent)
             val combinedText = groupedArticles.joinToString(" ") { "${it.title} ${it.description}" }
             val impactSignals = publicImpactTerms.count { combinedText.contains(it, ignoreCase = true) }
             val primarySources = selected.count { isPrimaryNewsSource(it.originalUrl) }
@@ -552,6 +553,7 @@ class NewsBriefingGenerator(
             log.info("Morning briefing candidate excluded: category={}, score={}, reason={}", cluster.category, summary.importanceScore, summary.importanceReason)
             return null
         }
+        requireArticleFitsStorage(summary)
         val resolvedFacts = resolveCitedFacts(summary.keyFacts, articles.size)
         // Each article already represents one source family. Validate every citation
         // before suppressing repeats, without pooling links to rescue a weak claim.
@@ -585,17 +587,17 @@ class NewsBriefingGenerator(
         val resolvedImage = imageResolver?.resolve(articles)
         val story = NewsStory(
             category = cluster.category,
-            title = summary.title.trim().take(300),
-            summary = summary.summary.trim().take(1200),
-            oneLineSummary = summary.oneLineSummary.trim().take(60),
-            whyItMatters = summary.whyItMatters.trim().take(700),
-            whatToWatch = summary.whatToWatch.trim().take(500).ifBlank { null },
+            title = summary.title.trim(),
+            summary = summary.summary.trim(),
+            oneLineSummary = summary.oneLineSummary.trim(),
+            whyItMatters = summary.whyItMatters.trim(),
+            whatToWatch = summary.whatToWatch.trim().ifBlank { null },
             verificationStatus = if (figureNeedsReview && decision.status == VerificationStatus.VERIFIED) VerificationStatus.DEVELOPING else decision.status,
             qualityScore = if (figureNeedsReview) decision.score.coerceAtMost(79) else decision.score,
             displayOrder = 0,
             uncertainty = evidenceCaution(summary.uncertainty, figureNeedsReview),
-            backgroundContext = summary.backgroundContext.trim().take(600),
-            plainExplanation = summary.plainExplanation.trim().take(800),
+            backgroundContext = summary.backgroundContext.trim(),
+            plainExplanation = summary.plainExplanation.trim(),
             imageUrl = resolvedImage?.url,
             imagePublisher = resolvedImage?.publisher,
         )
@@ -610,7 +612,7 @@ class NewsBriefingGenerator(
             )
         }
         citedFacts.forEachIndexed { index, fact ->
-            story.addClaim(NewsClaim(fact.statement.take(700), fact.sourceIndexes.joinToString(","), index + 1))
+            story.addClaim(NewsClaim(fact.statement, fact.sourceIndexes.joinToString(","), index + 1))
         }
         return EditorialStory(story, summary.importanceScore, cluster.rank, headlineNeedsReview)
     }
@@ -662,7 +664,9 @@ class NewsBriefingGenerator(
                 importanceScore = candidate.importanceScore,
                 qualityScore = candidate.story.qualityScore,
                 sourceCount = candidate.story.sources.map { newsSourceFamily(it.url) }.distinct().size,
-                claims = candidate.story.claims.map(NewsClaim::statement),
+                // Keep the ranking pass within its previous input budget.
+                // The article and its source mapping retain every statement.
+                claims = candidate.story.claims.take(5).map(NewsClaim::statement),
                 verificationStatus = candidate.story.verificationStatus.name,
                 uncertainty = candidate.story.uncertainty,
                 previousEdition = previousContext(candidate.story.category, listOf(candidate.story.title), previousStories),

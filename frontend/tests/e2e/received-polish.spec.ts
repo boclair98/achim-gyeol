@@ -42,7 +42,7 @@ async function mockArchivedEdition(page: Page, data = edition()) {
   return methods;
 }
 
-test("the flat editorial list keeps every dated story once with a lead summary and explicit reading actions", async ({ page }) => {
+test("the flat editorial list keeps every dated story once with source information and explicit reading actions", async ({ page }) => {
   const data = edition(18);
   data.stories.forEach((story, index) => { story.oneLineSummary = `지역 센터는 ${index + 1}곳에서 신청을 받습니다.`; });
   await mockArchivedEdition(page, data);
@@ -56,7 +56,7 @@ test("the flat editorial list keeps every dated story once with a lead summary a
   const links = page.locator('main a[href^="#news-"]');
   await expect(links).toHaveCount(expected.length);
   expect(await links.evaluateAll(nodes => nodes.map(node => node.getAttribute("href")))).toEqual(expected);
-  await expect(rows.first()).toContainText(data.stories[0].oneLineSummary);
+  await expect(rows.first()).not.toContainText(data.stories[0].oneLineSummary);
   await expect(rows.first().getByRole("img", { name: `${data.stories[0].title} 관련 사진` })).toHaveAttribute("src", data.stories[0].imageUrl!);
   await expect(rows.nth(1)).not.toContainText(data.stories[1].oneLineSummary);
   await expect(rows.nth(1).getByRole("img")).toHaveCount(0);
@@ -81,7 +81,7 @@ for (const size of [1, 2, 3]) {
     await expect(links).toHaveCount(size);
     expect(await links.evaluateAll(nodes => nodes.map(node => node.getAttribute("href"))))
       .toEqual(data.stories.map(story => `#news-${story.id}`));
-    await expect(page.locator(`#received-story-${data.stories[0].id}`)).toContainText(data.stories[0].oneLineSummary);
+    await expect(page.locator(`#received-story-${data.stories[0].id}`)).not.toContainText(data.stories[0].oneLineSummary);
     for (const story of data.stories) await expect(page.locator(`#received-story-${story.id}`)).toContainText(story.title);
   });
 }

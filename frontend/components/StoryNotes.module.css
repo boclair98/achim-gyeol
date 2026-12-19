@@ -6,7 +6,7 @@
   color: var(--prose, var(--ink));
 }
 .kicker { color: var(--accent, var(--action)); font-size: 14px; font-weight: 600; }
-.followup h2 { margin: 5px 0 12px; color: var(--title); font-size: 1.2em; line-height: 1.4; letter-spacing: -.025em; font-weight: 700; }
+.followup h2 { text-wrap: balance; margin: 5px 0 12px; color: var(--title); font-size: 1.2em; line-height: 1.4; letter-spacing: -.025em; font-weight: 700; }
 .followup p { margin: 0; text-wrap: pretty; }
 .followup p + p { margin-top: 16px; }
 .references { display: flex; flex-wrap: wrap; gap: 0 18px; margin-top: 7px; }

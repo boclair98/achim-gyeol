@@ -140,7 +140,7 @@ test('image errors leave the actual story and its sources readable', async ({ pa
   await page.goto('/briefing/');
   await page.getByRole('link', { name: '기사 읽기', exact: true }).click();
   await expect(page.locator('#news-900 img')).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: '쉽게 읽기' })).toBeVisible();
+  await expect(page.locator('[data-article-body] p')).toHaveText(['검증용 전체 요약입니다.', '두 번째 문장도 생략하지 않습니다.']);
   await expect(page.getByRole('link', { name: /원문 읽기/ }).first()).toBeVisible();
 });
 

@@ -6,6 +6,27 @@ import org.junit.jupiter.api.Test
 
 class KoreanBriefingValidationTest {
     @Test
+    fun `득점으로 끝나는 문장과 소수점 날짜를 해치지 않고 출처별 원고 경계를 지킨다`() {
+        val sourceIds = listOf("S1", "S2")
+        val lines = listOf(
+            "한국의 최종 스코어는 3대2." to "대표팀은 결승에 진출했다.",
+            "대회 첫 경기는 2026. 12. 18." to "결승선에서 두 선수의 기록 차이는 0.25초였다.",
+        )
+        for ((first, second) in lines) {
+            val story = validSummary().copy(
+                oneLineSummary = first,
+                summary = "$first $second",
+                keyFacts = listOf(AiFact(first, sourceIds), AiFact(second, sourceIds)),
+                backgroundContext = "", plainExplanation = "", whyItMatters = "", whatToWatch = "",
+            )
+            assertThat(story.prepareCandidate()).isEqualTo(story)
+            assertThatThrownBy {
+                story.copy(summary = "$first $first", keyFacts = List(2) { AiFact(first, sourceIds) }).prepareCandidate()
+            }.hasMessageContaining("반복")
+        }
+    }
+
+    @Test
     fun `같은 문장의 반복이나 끝에 붙은 예외를 잘라야 하는 원고는 발행 후보에서 뺀다`() {
         val repeated = validSummary().copy(summary = "요금 지원이 확대된다. 요금 지원이 확대된다.")
         assertThatThrownBy { repeated.prepareCandidate() }.hasMessageContaining("반복")
