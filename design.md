@@ -1,5 +1,14 @@
 # OpenUI Design Plan
 
+## 2026-12-20 KST · 받은 뉴스의 발행일과 분야 선택
+
+- [받은 뉴스](https://morningnews.coders.kr/briefing/delivery/)와 [12월 18일 발행본](https://morningnews.coders.kr/briefing/delivery/?date=2026-12-18)을 Chromium에서 열었다. 일요일에도 금요일 판의 제목은 ‘어제의 핵심 뉴스’였다. 360px에서 경제를 고르면 ‘전체 보기’가 생기며 두 조작이 다음 줄로 내려가 첫 기사가 54px 밀렸다.
+- 알림으로 들어온 독자가 발행일을 확인하고 분야를 골라 첫 기사를 연다. 목록 제목은 ‘핵심 뉴스’로 두고 기사 상세와 같은 연도·월·일·요일을 별도 줄에 둔다. 날짜를 지정하지 않고 지난 발행본을 받아온 경우에만 목록의 긴 안내를 날짜 옆 ‘최근 발행’으로 줄인다. 저장본·미발행 안내와 실패 시 다시 불러오기, 지난 뉴스 이동은 보존한다.
+- 12월 20일 Chromium 390·1440px에서 [토스피드 기사](https://toss.im/tossfeed/article/what-is-monetary-policy)의 제목과 작은 날짜, [WIRED 첫 화면](https://www.wired.com/)의 얇은 선과 분야·제목 구분을 대조했다. 아침결은 날짜를 먼저 읽도록 왼쪽에 둔다. 큰 표지, 중앙 정렬, 광고 공간은 가져오지 않는다. [Oh My Design](https://oh-my-design.kr/)의 [SmartNews](https://github.com/kwakseongjae/oh-my-design/blob/main/design-md/smartnews/DESIGN.md)는 [일본 웹 관찰 범위](https://github.com/kwakseongjae/oh-my-design/blob/main/design-md/smartnews/.verification.md)에서 작은 출처와 제목을 나누는 방식만, [VoltAgent 목록](https://github.com/VoltAgent/awesome-design-md)의 [Al Jazeera](https://github.com/VoltAgent/awesome-design-md/blob/main/design-md/aljazeera/DESIGN.md)는 제목과 메타정보의 무게 차이만 참고했다.
+- [Korean Typography](https://github.com/dohyeon-kr/codex-skills/blob/main/skills/korean-typography/SKILL.md)와 [Unslop CJK](https://github.com/heydamir/unslop/blob/main/skills/unslop/references/cjk.md)의 어절 보호와 긴 값 줄바꿈, [Vercel](https://github.com/vercel-labs/web-interface-guidelines/blob/main/command.md)의 확대·포커스를 확인한다. ReceivedBriefing.tsx와 같은 이름의 CSS 모듈에서 기존 SUIT 700 제목 24~36px/1.26, 600 날짜 14~16px/1.6, 제목 #171f2b·보조 #556473·강조 #07694f와 밝은 배경을 유지한다. 날짜 아래 제목과 44px 이상 분야 선택을 세로 중앙에 맞춘다. 좁은 화면에서 조작 사이 7px, 긴 값과 확대 시 줄바꿈을 허용한다.
+- 검증은 360·390·768·1440px에서 분야 선택과 전체 보기, 기사와 원문, 목록 위치·키보드 복귀, 읽기 기록, 로딩·빈 결과·오류와 저장본을 포함한다. 홈·공개판·메일·알림·API·기사 순서와 주소는 그대로 둔다. 문제 발생 시 이 목록 변경만 되돌린다.
+- 로컬 정적 빌드에 12월 18일 운영 응답 7건을 연결해 360·768·1440px Chromium과 390px WebKit에서 확인했다. 전체에서 경제로 바꿀 때 네 폭 모두 목록 시작점 변화 0px, 선택 높이 44px. 흰 배경에서 날짜와 ‘최근 발행’의 대비는 각각 6.08대 1과 6.68대 1이다. 어두운 OS 설정에서도 기존 밝은 화면을 유지한다. SUIT 400·600·700 로드와 대체 서체, 글자 두 배, 키보드로 기사·목차·원문 목록·다음 기사·목록 복귀를 확인했다. 360px 모의 응답에서 다시 불러오기, 빈 판, 미발행과 통신 실패 시 저장본 안내를 확인했다. 실기기와 실제 발송은 검증 범위에 포함하지 않았다.
+
 ## 2026-12-20 KST · 동영상 없는 기사 중심 아침판
 
 - 수신 알림 → 발행일·목록 → 관심 기사 한 편 → 사진과 서술, 배경과 달라지는 점, 근거 원문 → 같은 목록 위치. 목록은 제목·분야·출처와 사진으로 선택하고 상세에서는 몇 줄 요약이나 반복 불릿 대신 서술을 처음부터 펼친다. 공유용 공개 독자도 동일한 원고를 본다. 가입 홍보, 상단 요약 카드, 영상과 합성 이미지, 자동 재생은 제외한다.

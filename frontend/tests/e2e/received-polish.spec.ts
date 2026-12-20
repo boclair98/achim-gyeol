@@ -76,7 +76,7 @@ for (const size of [1, 2, 3]) {
     const data = edition(size);
     await mockArchivedEdition(page, data);
     await page.goto(recipient);
-    await expect(page.getByRole("heading", { level: 1, name: "어제의 핵심 뉴스" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "핵심 뉴스", exact: true })).toBeVisible();
     const links = page.locator('main a[href^="#news-"]');
     await expect(links).toHaveCount(size);
     expect(await links.evaluateAll(nodes => nodes.map(node => node.getAttribute("href"))))

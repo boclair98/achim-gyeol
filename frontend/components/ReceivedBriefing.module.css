@@ -81,8 +81,8 @@
 .intro {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 8px clamp(20px, 3.5vw, 42px);
+  align-items: center;
+  gap: 7px clamp(20px, 3.5vw, 42px);
   justify-content: space-between;
   padding: clamp(20px, 3vw, 34px) 0 20px;
   color: var(--title);
@@ -90,14 +90,25 @@
 }
 .notice + .contents { margin-top: 16px; }
 .intro h1, .previewHeader h1 {
-  margin: 5px 0 0;
+  margin: 0;
   font-size: clamp(24px, 4vw + 10px, 36px);
   line-height: 1.26;
   letter-spacing: -.04em;
   font-weight: 700;
 }
-.editionEyebrow { color: var(--action); font-size: clamp(14px,1.4vw,16px); font-weight: 600; font-variant-numeric: tabular-nums; }
-.editionFacts { align-self: end; padding-bottom: 4px; color: var(--muted); font-size: 14px; font-weight: 600; }
+.editionEyebrow {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--muted);
+  font-size: clamp(14px, 1.4vw, 16px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.editionEyebrow span { color: var(--accent); font-weight: 700; }
+.editionFacts { color: var(--muted); font-size: 14px; font-weight: 600; }
 .readProgress { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; min-height: 48px; border-bottom: 1px solid var(--rule); }
 .readProgress strong { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .readProgress > a { font-size: 14px; }
@@ -144,7 +155,7 @@
 .rowMeta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; color: var(--action); font-size: 14px; font-weight: 700; }
 .folio { color: var(--muted); font-weight: 500; font-size: 14px; font-variant-numeric: tabular-nums; }
 .sectionName, .articleMeta strong { color: var(--accent); font-weight: 750; }
-.folio::after { content: ""; display: inline-block; margin-left: 8px; height: .8em; border-right: 1px solid #b8c7c1; }
+.folio::after, .editionEyebrow span::after { content: ""; display: inline-block; margin-left: 8px; height: .8em; border-right: 1px solid #b8c7c1; }
 .folioCount { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .readMark { display: inline-flex; gap: 3px; align-items: center; color: var(--muted); font-size: 13px; font-weight: 400; }
 .rowText strong { color: var(--title); font-size: clamp(19px, 1.1vw + 14px, 23px); line-height: 1.45; font-weight: 700; letter-spacing: -.03em; text-wrap: balance; }
@@ -335,8 +346,7 @@
   .sectionControls { gap: 0 6px; }
 }
 @media (max-width: 619px) {
-  .intro { gap: 10px; padding-block: 19px; }
-  .editionFacts { align-self: flex-start; }
+  .intro { gap: 4px 10px; padding-block: 16px; }
   .sectionControls:has(.allSections) { gap: 7px; }
   .sectionPicker select { box-shadow: 0 2px 5px #06532b0d; }
   .allSections { color: var(--action); font-weight: 600; background: #e0fff1; border-radius: 8px; }

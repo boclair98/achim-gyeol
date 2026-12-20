@@ -31,13 +31,16 @@ export function ReceivedBriefing() {
     retryFromStatus.current = false;
     if (document.activeElement === document.body) document.getElementById("received-edition-title")?.focus();
   }, [isReadable]);
+  const reading = !!data?.stories.some(item => item.id === fragmentStoryId(fragment));
+  const showLatest = !date && result.state === "ready" && !!data?.productionReady
+    && !!data.briefingDate && data.briefingDate !== koreaToday();
   const notice = result.state === "cached" ? "최신 내용을 확인하지 못해 이 기기에 저장된 뉴스레터를 보여드려요."
     : data && !data.productionReady ? "최종 발행본이 아니에요. 지금 읽을 수 있는 기사만 모았어요."
-    : !date && data?.briefingDate && data.briefingDate !== koreaToday() ? "가장 최근에 발행한 뉴스레터예요."
+    : reading && showLatest ? "가장 최근에 발행한 뉴스레터예요."
     : "";
 
   return <main className={styles.surface}>
-    <div className={styles.sheet} data-reading={!!data?.stories.some(item => item.id === fragmentStoryId(fragment))}>
+    <div className={styles.sheet} data-reading={reading}>
       <header className={styles.masthead}>
         <Link href="/" className={styles.brand} aria-label="아침결 홈" prefetch={false}>
           <i className={styles.brandMark} aria-hidden="true"><Mail size={15} strokeWidth={2.4} /></i>
@@ -50,7 +53,7 @@ export function ReceivedBriefing() {
       </header>
       {isReadable ? <>
         {notice && <p className={styles.notice} role="status">{notice}</p>}
-        <ReceivedEdition key={data.id} briefing={data} fragment={fragment}
+        <ReceivedEdition key={data.id} briefing={data} fragment={fragment} showLatest={showLatest}
           report={result.state === "ready" && data.productionReady === true && data.briefingDate === koreaToday()} />
       </> : <ReceivedEditionStatus state={result.state} date={date || (result.state === "empty" ? result.data.briefingDate ?? null : null)}
         onRetry={() => { retryFromStatus.current = true; retry(); }} />}
@@ -100,7 +103,9 @@ export function ReceivedEditionStatus({ state, date, onRetry, heading: Heading =
   </section>;
 }
 
-function ReceivedEdition({ briefing, fragment, report }: { briefing: Briefing; fragment: string; report: boolean }) {
+function ReceivedEdition({ briefing, fragment, report, showLatest }: {
+  briefing: Briefing; fragment: string; report: boolean; showLatest: boolean;
+}) {
   const { id, stories, dateLabel, briefingDate } = briefing;
   const requested = fragmentStoryId(fragment);
   const position = requested === null ? -1 : stories.findIndex(item => item.id === requested);
@@ -207,10 +212,11 @@ function ReceivedEdition({ briefing, fragment, report }: { briefing: Briefing; f
   return <>
     <section className={styles.contents} id={contentsId} tabIndex={-1} aria-label={category ? `${category} 뉴스` : "전체 뉴스"}>
       <header className={styles.intro}>
-        <div>
-          <time className={styles.editionEyebrow} dateTime={briefingDate}>{dateLabel} 발행</time>
-          <h1 id="received-edition-title" tabIndex={-1}>어제의 핵심 뉴스</h1>
+        <div className={styles.editionEyebrow}>
+          {showLatest && <span role="status">최근 발행</span>}
+          <time dateTime={briefingDate}>{articleDate(dateLabel, briefingDate)}{!showLatest && briefing.productionReady && " 발행"}</time>
         </div>
+        <h1 id="received-edition-title" tabIndex={-1}>핵심 뉴스</h1>
         {categoryCounts.size > 1 ? <div className={styles.sectionControls}>
           <label className={styles.sectionPicker}>
             <span className={styles.visuallyHidden}>뉴스 분야</span>

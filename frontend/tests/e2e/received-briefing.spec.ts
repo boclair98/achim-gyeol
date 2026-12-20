@@ -78,11 +78,36 @@ test("received edition shows titles in order without repeating notification snip
   await expect(page.locator("#received-story-706")).toContainText(sample.stories[6].title);
 });
 
+test("the latest issue keeps its actual publication date and a stable list when filtering", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.clock.setFixedTime(new Date("2024-04-17T00:00:00Z"));
+  const data = edition(3);
+  data.stories[1].category = "국제";
+  await page.route("**/api/briefings/today", route => route.fulfill({ json: data }));
+  await page.goto("/briefing/delivery/");
+  await expect(page.getByRole("status")).toHaveText("최근 발행");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("핵심 뉴스");
+  await expect(page.locator("time")).toHaveText("2024년 4월 15일 월요일");
+  await page.evaluate(() => document.fonts.ready);
+  const list = page.locator("#received-story-list");
+  const top = (await list.boundingBox())!.y;
+  await page.getByRole("combobox", { name: "뉴스 분야" }).selectOption("국제");
+  await expect(page.getByRole("button", { name: "전체 보기" })).toBeVisible();
+  expect(Math.abs((await list.boundingBox())!.y - top)).toBeLessThanOrEqual(1);
+
+  await page.route("**/api/briefings/today", route => route.fulfill({ status: 503 }));
+  await page.reload();
+  await expect(page.getByRole("status")).toContainText("이 기기에 저장된 뉴스레터");
+  await expect(page.getByText("최근 발행")).toHaveCount(0);
+});
+
 test("all titles stay in the received edition and keyboard open/return preserves position", async ({ page }) => {
   let requests = 0;
   await page.route(`**/api/briefings/${date}`, route => { requests++; return route.fulfill({ json: edition() }); });
   await page.goto(recipient);
-  await expect(page.getByRole("heading", { name: "어제의 핵심 뉴스" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("핵심 뉴스");
+  await expect(page.locator("time")).toHaveText("2024년 4월 15일 월요일 발행");
+  await expect(page.getByText("최근 발행")).toHaveCount(0);
   await expect(page.locator("[data-received-story]")).toHaveCount(29);
   await expect(page.getByRole("searchbox")).toHaveCount(0);
   await expect(page.locator("article")).toHaveCount(0);
@@ -218,7 +243,7 @@ test("dated empty editions offer the archive first and keep keyboard focus acros
   await page.keyboard.press("Tab");
   await expect(retry).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(title).toHaveText("어제의 핵심 뉴스");
+  await expect(title).toHaveText("핵심 뉴스");
   await expect(title).toBeFocused();
   expect(calls).toEqual(Array(3).fill(`/api/briefings/${date}`));
 });
