@@ -62,10 +62,12 @@ export function useReceivedEdition(preview = false) {
         const data = parseLiveBriefing(await response.json());
         if (requested && data.briefingDate !== requested) throw new Error("Unexpected edition date");
         if (!current) return;
-        if (!preview && data.productionReady && data.stories.length && data.briefingDate && validEditionDate(data.briefingDate)) {
+        const offline = !preview && response.headers.get("X-Achim-Offline") === "1";
+        if (!preview && !offline && data.productionReady && data.stories.length && data.briefingDate && validEditionDate(data.briefingDate)) {
           writeReceivedStorage(requested ? lastReceivedEditionKey : lastLiveBriefingKey, JSON.stringify(data));
         }
-        result = { state: data.stories.length ? "ready" : "empty", data };
+        const state = offline && data.productionReady ? "cached" : "ready";
+        result = { state: data.stories.length ? state : "empty", data };
       } catch {
         if (!current) return;
         const cached = preview ? null

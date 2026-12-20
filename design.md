@@ -2,6 +2,8 @@
 
 ## 2026-12-20 KST · 받은 뉴스의 발행일과 분야 선택
 
+- 오프라인 보완. 로컬 설치형 웹앱에서 서비스 워커가 활성화된 뒤 브리핑 요청을 끊자 저장 응답도 200으로 읽혀 ‘최근 발행’으로 남았다. `frontend/public/sw.js`는 통신 실패 시 같은 출처의 브리핑 저장 응답에만 내부 표식을 붙인다. `frontend/lib/use-received-edition.ts`는 이 표식이 있는 발행본을 기존 저장 상태로 열고 최신 저장본을 덮어쓰지 않는다. 읽을 수 있는 날짜와 기사, 원래 요청 경로·서버 응답·알림은 보존한다. 저장 → 통신 차단 → 저장 안내와 날짜 확인 → 재연결 후 새로고침으로 정상 복귀를 확인한다.
+- 로컬 Chromium 390px에서 서비스 워커 활성화와 저장을 확인한 뒤 브리핑 요청만 차단했다. 12월 18일 7건과 저장 안내가 함께 보였고 연결을 복구해 새로고침하자 ‘최근 발행’으로 돌아왔다. 브라우저의 시간대를 뉴욕으로 두고 한국 시간 자정 전후에도 날짜 표기를 확인했다.
 - [받은 뉴스](https://morningnews.coders.kr/briefing/delivery/)와 [12월 18일 발행본](https://morningnews.coders.kr/briefing/delivery/?date=2026-12-18)을 Chromium에서 열었다. 일요일에도 금요일 판의 제목은 ‘어제의 핵심 뉴스’였다. 360px에서 경제를 고르면 ‘전체 보기’가 생기며 두 조작이 다음 줄로 내려가 첫 기사가 54px 밀렸다.
 - 알림으로 들어온 독자가 발행일을 확인하고 분야를 골라 첫 기사를 연다. 목록 제목은 ‘핵심 뉴스’로 두고 기사 상세와 같은 연도·월·일·요일을 별도 줄에 둔다. 날짜를 지정하지 않고 지난 발행본을 받아온 경우에만 목록의 긴 안내를 날짜 옆 ‘최근 발행’으로 줄인다. 저장본·미발행 안내와 실패 시 다시 불러오기, 지난 뉴스 이동은 보존한다.
 - 12월 20일 Chromium 390·1440px에서 [토스피드 기사](https://toss.im/tossfeed/article/what-is-monetary-policy)의 제목과 작은 날짜, [WIRED 첫 화면](https://www.wired.com/)의 얇은 선과 분야·제목 구분을 대조했다. 아침결은 날짜를 먼저 읽도록 왼쪽에 둔다. 큰 표지, 중앙 정렬, 광고 공간은 가져오지 않는다. [Oh My Design](https://oh-my-design.kr/)의 [SmartNews](https://github.com/kwakseongjae/oh-my-design/blob/main/design-md/smartnews/DESIGN.md)는 [일본 웹 관찰 범위](https://github.com/kwakseongjae/oh-my-design/blob/main/design-md/smartnews/.verification.md)에서 작은 출처와 제목을 나누는 방식만, [VoltAgent 목록](https://github.com/VoltAgent/awesome-design-md)의 [Al Jazeera](https://github.com/VoltAgent/awesome-design-md/blob/main/design-md/aljazeera/DESIGN.md)는 제목과 메타정보의 무게 차이만 참고했다.

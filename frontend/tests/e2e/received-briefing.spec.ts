@@ -95,10 +95,24 @@ test("the latest issue keeps its actual publication date and a stable list when 
   await expect(page.getByRole("button", { name: "전체 보기" })).toBeVisible();
   expect(Math.abs((await list.boundingBox())!.y - top)).toBeLessThanOrEqual(1);
 
+  // The service worker can serve an older issue with HTTP 200 while offline.
+  await page.route("**/api/briefings/today", route => route.fulfill({
+    headers: { "X-Achim-Offline": "1" },
+    json: { ...data, briefingDate: "2024-04-12", dateLabel: "4월 12일 금요일" },
+  }));
+  await page.reload();
+  await expect(page.getByRole("status")).toContainText("이 기기에 저장된 뉴스레터");
+  await expect(page.locator("time")).toHaveAttribute("datetime", "2024-04-12");
+  await expect(page.getByText("최근 발행")).toHaveCount(0);
+
   await page.route("**/api/briefings/today", route => route.fulfill({ status: 503 }));
   await page.reload();
   await expect(page.getByRole("status")).toContainText("이 기기에 저장된 뉴스레터");
+  await expect(page.locator("time")).toHaveAttribute("datetime", date);
   await expect(page.getByText("최근 발행")).toHaveCount(0);
+  await page.route("**/api/briefings/today", route => route.fulfill({ json: data }));
+  await page.reload();
+  await expect(page.getByRole("status")).toHaveText("최근 발행");
 });
 
 test("all titles stay in the received edition and keyboard open/return preserves position", async ({ page }) => {

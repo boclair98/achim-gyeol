@@ -24,6 +24,12 @@ self.addEventListener("fetch", (event) => {
     return response;
   }).catch(async () => {
     const cached = await caches.match(event.request);
+    // An offline briefing is readable, but is not a fresh publication check.
+    if (cached && isApi && url.pathname.startsWith("/api/briefings/")) {
+      const headers = new Headers(cached.headers);
+      headers.set("X-Achim-Offline", "1");
+      return new Response(cached.body, { status: cached.status, headers });
+    }
     if (cached) return cached;
     if (event.request.mode === "navigate") {
       const deliveredPath = new URL(RECEIVED_EDITION, self.registration.scope).pathname;
