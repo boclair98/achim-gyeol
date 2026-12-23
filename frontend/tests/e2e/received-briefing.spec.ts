@@ -345,6 +345,35 @@ test("article shows corrections, the complete story and all context without open
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test("the check shortcut follows real cautions, then next steps, and disappears when neither exists", async ({ page }) => {
+  const data = edition(3);
+  const followUp = "시청은 다음 주에 접수 창구를 공개한다.";
+  const caution = "추가 모집 규모는 아직 확정되지 않았다.";
+  await mockEdition(page, {
+    ...data, stories: data.stories.map((story, index) => ({
+      ...story, verificationStatus: "VERIFIED", whatToWatch: index < 2 ? followUp : undefined,
+      uncertainty: index === 0 ? caution : undefined,
+    })),
+  });
+  await page.goto(recipient);
+  await expect(page.locator("#received-story-700")).toContainText(followUp);
+  await page.locator("#received-story-700").press("Enter");
+  const jump = page.getByRole("button", { name: "확인할 점 보기", exact: true });
+  for (const [id, text] of [[700, caution], [701, followUp]] as const) {
+    const article = page.locator(`#news-${id}`);
+    await expect(article).toBeFocused();
+    await jump.press("Enter");
+    const section = article.locator("[data-reading-section]").filter({ hasText: text });
+    await expect(section).toBeFocused();
+    await expect(section.getByRole("heading")).toBeInViewport();
+    await expect(page).toHaveURL(recipient + `#news-${id}`);
+    await page.getByRole("link", { name: "다음 뉴스", exact: true }).press("Enter");
+  }
+  await expect(page.locator("#news-702")).toBeFocused();
+  await expect(jump).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "원문 1건 보기" })).toBeVisible();
+});
+
 test("the originals shortcut focuses the source heading without losing the dated article or opening a second URL", async ({ page }) => {
   const data = edition(1);
   // The second fixture URL is unsafe. Neither the count nor the rendered links may include it.

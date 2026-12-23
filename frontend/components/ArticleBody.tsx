@@ -1,11 +1,13 @@
-import { useState } from "react";
+import { useState, type Ref } from "react";
 import type { Story } from "@/lib/briefing";
 import { composeFullArticle } from "@/lib/received-reading";
 import { editionNote } from "@/lib/newsletter/edition-notes";
 import { articleImage, ClaimDetails, EditionContext, PreviousCoverage, ReadingGuide, readingExample, SourcePublication } from "./StoryNotes";
 import styles from "./ArticleBody.module.css";
 
-export function ArticleBody({ story, date, evidenceLabel }: { story: Story; date?: string; evidenceLabel: string }) {
+export function ArticleBody({ story, date, evidenceLabel, checkRef }: {
+  story: Story; date?: string; evidenceLabel: string; checkRef?: Ref<HTMLElement>;
+}) {
   const { body, explanation, background, impact, watch, cautions, supplemental, extra } = composeFullArticle(story);
   const [failedImage, setFailedImage] = useState<string>();
   const image = articleImage(story);
@@ -14,7 +16,7 @@ export function ArticleBody({ story, date, evidenceLabel }: { story: Story; date
     ? ["출처가 서로 다르게 전한 부분이 있어요. 아래 원문을 함께 확인해 주세요."] : cautions;
   const caveatTitle = note ? "발행 당시 확인할 점" : "확인할 점";
   const conflict = story.verificationStatus === "CONFLICTING";
-  const caveat = notices.length > 0 && <aside className={styles.caution} data-reading-section={caveatTitle}>
+  const caveat = notices.length > 0 && <aside ref={checkRef} className={styles.caution} data-reading-section={caveatTitle}>
     <h2>{caveatTitle}</h2>
     {notices.map(text => <p key={text}>{text}</p>)}
   </aside>;
@@ -40,16 +42,16 @@ export function ArticleBody({ story, date, evidenceLabel }: { story: Story; date
     <Passage heading="어떤 배경이 있나요?" lines={background} />
     <Passage heading="무엇이 달라지나요?" lines={impact} />
     <ReadingGuide story={story} example={readingExample(story)} />
-    <Passage heading="앞으로 확인할 점" lines={watch} />
+    <Passage heading="앞으로 확인할 점" lines={watch} sectionRef={caveat ? undefined : checkRef} />
     {!conflict && caveat}
     <PreviousCoverage story={story} date={date} />
     <ClaimDetails label={evidenceLabel} story={story} supplemental={supplemental} />
   </>;
 }
 
-function Passage({ heading, lines }: { heading: string; lines: string[] }) {
+function Passage({ heading, lines, sectionRef }: { heading: string; lines: string[]; sectionRef?: Ref<HTMLElement> }) {
   if (!lines.length) return null;
-  return <section className={styles.passage} data-reading-section={heading}>
+  return <section ref={sectionRef} className={styles.passage} data-reading-section={heading}>
     <h2>{heading}</h2>
     {lines.map(line => <p key={line}>{line}</p>)}
   </section>;

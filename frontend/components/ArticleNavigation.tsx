@@ -7,7 +7,7 @@ import styles from "./ArticleNavigation.module.css";
 type Stop = { label: string; target: HTMLElement };
 
 // The URL identifies the article. Section changes should not add history entries.
-function visit(target: HTMLElement) {
+export function visitArticleSection(target: HTMLElement) {
   if (target instanceof HTMLDetailsElement) target.open = true;
   const focus = target.querySelector<HTMLElement>(":scope > summary") ?? target;
   if (!focus.hasAttribute("tabindex") && !focus.matches("summary")) focus.tabIndex = -1;
@@ -117,7 +117,7 @@ export function ArticleNavigation({ storyId, back, children, className }: {
         <nav id="article-outline" aria-label="기사 목차" data-open={open} className={styles.sections}>
           <strong>이 기사에서</strong>
           {stops.map(({ label, target }, i) => <button type="button" key={label} aria-current={current === i ? "location" : undefined}
-            onClick={() => { setOpen(false); visit(target); }}>
+            onClick={() => { setOpen(false); visitArticleSection(target); }}>
             {label}
           </button>)}
         </nav>

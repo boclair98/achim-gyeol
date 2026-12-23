@@ -8,7 +8,8 @@ import { confirmationLabel, fragmentStoryId, koreaToday, safeNewsUrl, validEditi
 import { ArticleBody } from "./ArticleBody";
 import { readReceivedStorage, receivedApiBase, receivedDeviceHeaders, useReceivedEdition, writeReceivedStorage, type ReceivedEditionResult } from "@/lib/use-received-edition";
 import { restoreRow } from "@/lib/restore-row";
-import { ArticleNavigation } from "./ArticleNavigation";
+import { composeFullArticle } from "@/lib/received-reading";
+import { ArticleNavigation, visitArticleSection } from "./ArticleNavigation";
 import { storyAngle, articleDate, articleImage, SourceSentences, SourcePublication, SourceRole, citedLinks } from "./StoryNotes";
 import styles from "./ReceivedBriefing.module.css";
 
@@ -150,12 +151,18 @@ function ReceivedEdition({ briefing, fragment, report, showLatest }: {
         if (next.size === stories.length) void reportReaderEvent("COMPLETE", id);
       }
     }
+    const focusAtNavigation = document.activeElement;
     let stopRestoring: (() => void) | undefined;
     const timer = window.setTimeout(() => {
       setRead(readRef.current);
       if (selectedId !== null && selectedId !== previous) {
-        window.scrollTo({ top: 0, behavior: "instant" });
-        document.getElementById(`news-${selectedId}`)?.focus({ preventScroll: true });
+        const article = document.getElementById(`news-${selectedId}`);
+        // A native hash jump may already have focused the article. Don't steal
+        // focus back if the reader has moved on to a toolbar or section link.
+        if (document.activeElement === focusAtNavigation || document.activeElement === article || document.activeElement === document.body) {
+          window.scrollTo({ top: 0, behavior: "instant" });
+          article?.focus({ preventScroll: true });
+        }
       } else if (selectedId === null && (previous !== null || fragment === `#${contentsId}`)) {
         const origin = opener.current;
         const row = (origin && document.getElementById(origin.id)) ??
@@ -196,11 +203,12 @@ function ReceivedEdition({ briefing, fragment, report, showLatest }: {
         </a>
       }>
         <div className={styles.fontControls} role="group" aria-label="글자 크기">
+          <span aria-hidden="true">글자 크기</span>
           {fontOptions.map(([size, label, accessibleLabel]) => <button type="button" key={size} aria-label={accessibleLabel} aria-pressed={size === font}
             onClick={() => { setFont(size); writeReceivedStorage(fontKey, size); }}>{label}</button>)}
         </div>
         {next && <a href={storyAnchor(next.id)} className={styles.nextQuick} aria-label={scope ? `다음 ${scope} 기사` : "다음 뉴스"}>
-          <span>다음</span><ArrowRight size={18} aria-hidden="true" />
+          <span>다음</span><span className={styles.nextLabel}>기사</span><ArrowRight size={18} aria-hidden="true" />
         </a>}
       </ArticleNavigation>
       <ReceivedStory key={story.id} story={story} dateLabel={dateLabel} date={briefingDate}
@@ -235,6 +243,7 @@ function ReceivedEdition({ briefing, fragment, report, showLatest }: {
       </header>
       {openedInSection > 0 && <aside className={styles.readProgress} aria-label="이 기기의 읽기 기록">
         <strong><Check size={15} aria-hidden="true" />{openedInSection} / {sectionStories.length}편 열어봄</strong>
+        <progress value={openedInSection} max={sectionStories.length} aria-hidden="true" />
         {nextUnread && <a id="received-continue" href={storyAnchor(nextUnread.id)} onClick={event => rememberOpener(event, nextUnread.id)} className={styles.textAction}>이어서 읽기 <ArrowRight size={16} aria-hidden="true" /></a>}
       </aside>}
       {fragment.startsWith("#news-") && <p className={styles.notice} role="status">이 뉴스레터에서 해당 기사를 찾지 못했어요. 아래 목록을 확인해 주세요.</p>}
@@ -247,6 +256,14 @@ function ReceivedEdition({ briefing, fragment, report, showLatest }: {
   </>;
 }
 
+function leadFollowUp(story: Story) {
+  if (story.verificationStatus !== "VERIFIED" || story.corrections?.length || !story.whatToWatch) return;
+  const { watch } = composeFullArticle(story);
+  if (watch.length === 1 && watch[0].length <= 80 && watch[0] !== story.oneLineSummary && watch[0] !== story.title) {
+    return watch[0];
+  }
+}
+
 function ReceivedStoryRow({ story, index, date, opened, onOpen }: {
   story: Story; index: number; date?: string; opened: boolean; onOpen: (event: MouseEvent<HTMLAnchorElement>, id: number) => void;
 }) {
@@ -254,7 +271,7 @@ function ReceivedStoryRow({ story, index, date, opened, onOpen }: {
   const lead = index === 0;
   const metaId = `received-meta-${story.id}`;
   const titleId = `received-title-${story.id}`;
-  const angle = storyAngle(story, date);
+  const angle = storyAngle(story, date) || (lead ? leadFollowUp(story) : undefined);
   const sources = story.sources.filter(source => safeNewsUrl(source.url));
   const angleId = `received-angle-${story.id}`;
   return <li className={lead ? styles.leadItem : undefined}>
@@ -276,7 +293,7 @@ function ReceivedStoryRow({ story, index, date, opened, onOpen }: {
         </span>
         {angle && <span className={styles.angle} id={angleId}>{angle}</span>}
         <span className={styles.rowFooter}>
-          {sources.length > 0 && <span className={styles.rowSources}>{sourceLabel(story)}</span>}
+          {sources.length > 0 && <span className={styles.rowSources}>{sourceLabel(sources)}</span>}
           <span className={styles.rowAction}>기사 읽기 <ArrowRight size={17} aria-hidden="true" /></span>
         </span>
       </span>
@@ -296,9 +313,7 @@ function StoryThumbnail({ story }: { story: Story }) {
   </span>;
 }
 
-function sourceLabel(story: Story) {
-  const sources = story.sources.filter(source => safeNewsUrl(source.url));
-  if (!sources.length) return "기사 내용 보기";
+function sourceLabel(sources: { publisher: string }[]) {
   return `${sources[0].publisher || "원문"}${sources.length > 1 ? ` 외 ${sources.length - 1}개 원문` : ""}`;
 }
 
@@ -312,20 +327,25 @@ function ReceivedStory({ story, dateLabel, date, position, total, scope, publicH
     return href ? [{ href, publisher: source.publisher, publishedAt: source.publishedAt, primary: source.primarySource === true }] : [];
   });
   const sourcesHeading = useRef<HTMLHeadingElement>(null);
+  // The rendered section, not the raw API field, determines whether a jump is available.
+  const [checkSection, setCheckSection] = useState<HTMLElement | null>(null);
   return <article id={`news-${story.id}`} tabIndex={-1} aria-labelledby={`received-headline-${story.id}`} className={styles.story}>
     <div className={styles.articleMeta}>
       <span><strong>{story.category}</strong><time dateTime={date}>{articleDate(dateLabel, date)}</time>{confidence && <span className={styles.confidence}>{confidence}</span>}</span>
-      <span className={styles.folioCount} aria-label={`${scope || "전체"} ${total}건 중 ${position}번째`}>{scope || "전체"} {position} / {total}</span>
+      <span className={styles.folioCount} aria-label={`${scope || "전체"} ${total}건 중 ${position}번째`}>{scope || "전체"} <b>{position}</b> / {total}</span>
     </div>
     <h1 id={`received-headline-${story.id}`}>{story.title}</h1>
     <div className={styles.articleByline}>
-      {sources.length > 0 && <span>{sourceLabel(story)}</span>}
+      {checkSection && <button type="button" className={styles.checkJump} aria-label="확인할 점 보기"
+        onClick={() => visitArticleSection(checkSection)}>
+        확인할 점 <ArrowDown size={15} aria-hidden="true" />
+      </button>}
       {sources.length > 0 && <button className={styles.sourceJump} type="button" onClick={() => {
-        sourcesHeading.current?.focus({ preventScroll: true });
-        sourcesHeading.current?.scrollIntoView({ block: "start", behavior: "instant" });
+        if (sourcesHeading.current) visitArticleSection(sourcesHeading.current);
       }}>원문 {sources.length}건 보기 <ArrowDown size={16} aria-hidden="true" /></button>}
+      {sources.length > 0 && <span>{sourceLabel(sources)}</span>}
     </div>
-    <ArticleBody story={story} date={date} evidenceLabel="근거 확인" />
+    <ArticleBody story={story} date={date} evidenceLabel="근거 확인" checkRef={setCheckSection} />
     <footer className={styles.articleFooter}>
       {!!sources.length && <section aria-labelledby="received-sources">
         <h2 id="received-sources" data-reading-section="원문과 출처" tabIndex={-1} ref={sourcesHeading}>원문과 출처</h2>
