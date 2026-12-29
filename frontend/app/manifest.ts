@@ -9,10 +9,15 @@ export default function manifest(): MetadataRoute.Manifest {
     short_name: "아침결",
     description: "평일 오전 7시 30분, 전날의 중요 뉴스를 읽기 좋은 모바일 브리핑과 관련 원문으로 전달합니다.",
     start_url: `${basePath}/`,
+    id: `${basePath}/`,
+    scope: `${basePath}/`,
     display: "standalone",
-    background_color: "#f7f7f5",
-    theme_color: "#f7f7f5",
+    lang: "ko",
+    background_color: "#ffffff",
+    theme_color: "#ffffff",
     icons: [
+      { src: `${basePath}/icon-192.png`, sizes: "192x192", type: "image/png" },
+      { src: `${basePath}/icon-512.png`, sizes: "512x512", type: "image/png" },
       { src: `${basePath}/mail-icon.svg`, sizes: "any", type: "image/svg+xml", purpose: "any" },
     ],
     shortcuts: [

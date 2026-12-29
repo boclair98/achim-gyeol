@@ -126,9 +126,22 @@ body:has(.reader-system) { background: var(--achim-surface); }
   font-weight: 600;
   text-decoration: underline;
 }
-.reader-system .legal-document table { display: block; width: 100%; overflow-x: auto; margin-top: 18px; border-collapse: collapse; font-size: 14px; line-height: 1.65; }
-.reader-system .legal-document :is(th,td) { min-width: 160px; padding: 12px 14px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
-.reader-system .legal-document th { background: var(--achim-brand-soft); font-weight: 700; }
+.reader-system .privacy-items { margin: 18px 0 0; border-top: 1px solid var(--line); }
+.reader-system .privacy-items > div {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 1fr;
+  align-items: baseline;
+  gap: 8px 24px;
+  padding-block: 18px;
+  border-bottom: 1px solid var(--line);
+}
+.reader-system .privacy-items dt { font-size: 1.0625rem; font-weight: 700; }
+.reader-system .privacy-items dd { display: grid; gap: 4px 14px; margin: 0; line-height: 1.65; }
+.reader-system .privacy-items dd span { font-size: .9rem; font-weight: 600; color: var(--achim-brand-strong); }
+@media (max-width: 42rem) {
+  .reader-system .privacy-items > div { grid-template-columns: minmax(0,1fr); }
+  .reader-system .privacy-items dd { grid-template-columns: max-content minmax(0,1fr); align-items: baseline; }
+}
 
 @media (max-width: 900px) {
   .reader-system .preference-layout { grid-template-columns: minmax(0,1fr); gap: 28px; }

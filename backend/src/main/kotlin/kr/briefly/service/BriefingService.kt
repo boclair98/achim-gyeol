@@ -18,7 +18,11 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 data class SourceResponse(val publisher: String, val url: String, val publishedAt: String, val primarySource: Boolean)
-data class ClaimResponse(val statement: String, val sources: List<SourceResponse>)
+data class ClaimResponse(
+    val statement: String,
+    val sources: List<SourceResponse>,
+    val reviewFigures: List<String> = emptyList(),
+)
 data class CorrectionResponse(val correctedAt: String, val reason: String, val changes: List<String>)
 data class StorySearchItem(val id: Long, val briefingDate: LocalDate, val title: String, val category: String)
 data class StorySearchResponse(val items: List<StorySearchItem>, val nextCursor: String?)
@@ -38,6 +42,21 @@ class BriefingService(
 ) {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     fun latest(viewerId: String? = null): BriefingResponse = latestEdition().toResponse(viewerId)
+
+    // Recollection may keep both the ID and title but replace the evidence.
+    // Finish the read before communicating with the push provider.
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    fun supportsNotification(lead: StoryResponse): Boolean =
+        storyRepository.findForNotification(lead.id)?.supportsNotification(lead) == true
+
+    // Build the payload from the same database snapshot as the reviewed
+    // version. A refresh can retain article IDs while replacing the title.
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    fun reviewedForDispatch(expectedRevision: String): BriefingResponse {
+        val edition = try { latestEdition() } catch (_: IllegalStateException) { throw OperationConflict() }
+        if (expectedRevision != edition.revision()) throw OperationConflict()
+        return edition.toResponse(null)
+    }
 
     // A pipeline notice can be newer than the last actual edition. Browsing
     // should still work, while dispatch always sees the real latest state.
@@ -111,7 +130,8 @@ class BriefingService(
         // keyset order, and advance the external cursor on a visible match, never a skip.
         while (true) {
             val batch = storyRepository.searchTitleCandidates(
-                term, searchSpaces, FIGURE_CAUTION, from, through, after.first, after.second, desks, publicStates, page,
+                term, searchSpaces, FIGURE_CAUTION, FIGURE_DETAIL_SUFFIX,
+                from, through, after.first, after.second, desks, publicStates, page,
             )
             val corrected = correctedHeadlineIds(batch)
             for (story in batch) {
@@ -128,7 +148,7 @@ class BriefingService(
         }
     }
 
-    // Only legacy substitute titles depend on evidence. Fetch correction flags once
+    // Only substitute titles depend on evidence. Fetch correction flags once
     // per batch, without loading correction text or querying every headline.
     private fun correctedHeadlineIds(stories: List<NewsStory>): Set<Long> {
         val ids = stories.filter { it.usesClaimHeadline() }.mapNotNull { it.id }
@@ -162,6 +182,7 @@ class BriefingService(
     @Transactional
     fun feedback(storyId: Long, userId: String, type: FeedbackType, detail: String?) {
         require(detail.orEmpty().length <= 600)
+        require(type != FeedbackType.INCORRECT || !detail.isNullOrBlank()) { "오류 내용을 적어 주세요." }
         lockVisibleStory(storyId)
         val note = detail?.trim()?.takeIf(String::isNotEmpty)
         if (feedbackRepository.existsByStoryIdAndUserIdAndTypeAndDetail(storyId, userId, type, note)) return
@@ -234,8 +255,12 @@ class BriefingService(
                 val corrections = correctionsByStory[storyId].orEmpty()
                 val sources = story.sources.map { SourceResponse(it.publisher, it.url, it.publishedAt.atZoneSameInstant(SEOUL).toOffsetDateTime().toString(), it.primarySource) }
                 val current = story.currentClaims(corrections.isNotEmpty())
+                val review = story.figureReview()
                 val claims = current.map { claim ->
-                    ClaimResponse(claim.statement, story.directSources(claim, sources))
+                    // The recorded positions describe the original draft. Never
+                    // transfer its checks to a replacement sentence.
+                    val figures = if (corrections.isEmpty()) review?.bySentence?.get(claim.displayOrder) else null
+                    ClaimResponse(claim.statement, story.directSources(claim, sources), figures.orEmpty())
                 }
                 val headline = story.publicTitle(current)
                 val image = story.imageUrl?.takeIf(::isArticleImageUrl)
@@ -245,7 +270,7 @@ class BriefingService(
                     storyId, categoryLabel(story.category), headline,
                     preview,
                     story.summary, story.whyItMatters, story.whatToWatch, story.verificationStatus, story.qualityScore,
-                    story.readerUncertainty(current), claims.any { it.sources.isNotEmpty() }, claims, sources,
+                    story.readerUncertainty(current, review), claims.any { it.sources.isNotEmpty() }, claims, sources,
                     corrections,
                     viewerInterest = signals[storyId]?.type?.toStoryInterest(),
                     // Null is a legacy edition without these fields; an explicit

@@ -7,6 +7,7 @@ import kr.briefly.service.BriefingService
 import kr.briefly.service.BriefingBuildStatus
 import kr.briefly.service.MorningGenerationJob
 import kr.briefly.service.PushDeliverySummary
+import kr.briefly.service.ScheduledDispatchConfirmation
 import kr.briefly.service.ActiveSubscriptionStatus
 import kr.briefly.service.SubscriptionMetricsService
 import kr.briefly.service.WebPushService
@@ -30,6 +31,7 @@ data class OperatorTestRequest(val expectedActiveSubscriptions: Int)
 data class WelcomePreviewRequest(val expectedNewSubscriptions: Int, val expectedTotalSubscriptions: Int)
 data class ForceRegenerationRequest(val expectedBriefingDate: LocalDate)
 data class ForceDispatchRequest(val expectedBriefingDate: LocalDate, val expectedActiveSubscriptions: Int)
+data class RetryDispatchRequest(val expectedRevision: String? = null)
 
 // A delay notice is readable on the web but does not consume the morning push.
 private fun BriefingBuildStatus?.hasPublishedStories() = this != null && productionReady && stories > 0
@@ -71,6 +73,15 @@ class GenerationController(
     fun dispatch(@RequestHeader("X-Briefing-Admin-Token", required = false) suppliedToken: String?): PushDeliverySummary {
         adminAuthorizer.authorize(suppliedToken)
         return webPushService.deliverDueBriefings()
+    }
+
+    @PostMapping("/dispatch-confirmed")
+    fun dispatchConfirmed(
+        @RequestHeader("X-Briefing-Admin-Token", required = false) suppliedToken: String?,
+        @RequestBody confirmation: ScheduledDispatchConfirmation,
+    ): PushDeliverySummary {
+        adminAuthorizer.authorize(suppliedToken)
+        return webPushService.deliverDueBriefings(confirmation)
     }
 
     @PostMapping("/catch-up")
@@ -136,9 +147,13 @@ class GenerationController(
     }
 
     @PostMapping("/retry-failed/{editionId}")
-    fun retryFailed(@PathVariable editionId: Long, @RequestHeader("X-Briefing-Admin-Token", required = false) suppliedToken: String?): PushDeliverySummary {
+    fun retryFailed(
+        @PathVariable editionId: Long,
+        @RequestHeader("X-Briefing-Admin-Token", required = false) suppliedToken: String?,
+        @RequestBody(required = false) request: RetryDispatchRequest? = null,
+    ): PushDeliverySummary {
         adminAuthorizer.authorize(suppliedToken)
-        return webPushService.retryFailedDeliveries(editionId)
+        return webPushService.retryFailedDeliveries(editionId, request?.expectedRevision)
     }
 
     @PostMapping("/run")

@@ -52,6 +52,22 @@ class BriefingServiceVisibilityTest {
     }
 
     @Test
+    fun `검토한 날짜는 한 번만 읽히고 금액의 범위와 서로 다른 날짜는 남는다`() {
+        val item = story(Category.ECONOMY, 1).apply {
+            verificationStatus = VerificationStatus.DEVELOPING
+            uncertainty = "적용 대상은 미정이다. 제목(6월), 본문 1번째 문장(2027년 06월 · 2027년 · 6월), " +
+                "본문 2번째 문장(263900000000원 · 최대 · 0.25%p), 영향(1월 08일 · 1월 · 8일)$FIGURE_DETAIL_SUFFIX"
+        }
+        assertThat(item.readerUncertainty()).startsWith("적용 대상은 미정이다.")
+            .containsOnlyOnce("6월").containsOnlyOnce("2027년").contains("‘1월 8일’", "‘최대 2,639억 원’", "‘0.25%p’")
+            .doesNotContain("‘1월’", "‘8일’", "263900000000")
+        item.uncertainty = "본문 1번째 문장(2027년 01월 08일 · 1월 08일 · 2027년 · 1월 · 8일), " +
+            "본문 2번째 문장(8일 · 100000003원 · 초과) 외 1곳$FIGURE_DETAIL_SUFFIX"
+        assertThat(item.readerUncertainty()).contains("‘2027년 1월 8일’", "‘8일’", "‘100,000,003원 초과’", "1곳")
+            .doesNotContain("첫 문장", "본문 1번째", "제목(")
+    }
+
+    @Test
     fun `두 매체에만 근거한 기사와 문장별 근거가 부족한 기사를 구별한다`() {
         val item = story(Category.ECONOMY, 1).apply {
             verificationStatus = VerificationStatus.DEVELOPING
@@ -233,6 +249,32 @@ class BriefingServiceVisibilityTest {
         assertThat(additional.claims.single().sources).hasSize(2)
         assertThat(result.notification().body).isEqualTo("검증된 기사 412")
         assertThat(result.notification().title).contains("12월 25일 발행").doesNotContain("어제", "오늘", "0분")
+    }
+
+    @Test
+    fun `기존 검토 표식이 없는 발행본도 확인 중인 주제만으로 핵심과 푸시를 채우지 않는다`() {
+        val issue = edition(today, EditorialState.PUBLISHED, 48)
+        val pending = issue.stories.single().apply {
+            title = "러시아·우크라이나 성탄 휴전 관련 보도 · 기간 확인 중"
+            verificationStatus = VerificationStatus.DEVELOPING
+            uncertainty = null
+        }
+        val lead = story(Category.POLICY, 481)
+        issue.addStory(lead)
+        `when`(editionRepository.findByBriefingDate(today)).thenReturn(issue)
+        val response = service.byDate(today)
+        assertThat(response.coreStoryIds).containsExactly(lead.id)
+        assertThat(response.notification().body).isEqualTo(lead.title)
+        assertThat(response.stories.last().title).isEqualTo(pending.title)
+    }
+
+    @Test
+    fun `지시어와 첫 글자만 같은 고유명사는 기사 제목에 남길 수 있다`() {
+        assertThat(needsHeadlineContext("이에스지 평가 기준")).isFalse()
+        assertThat(needsHeadlineContext("해당화 개화 시기")).isFalse()
+        assertThat(needsHeadlineContext("양측은 추가 협의에 나섰다.")).isTrue()
+        assertThat(needsHeadlineContext("이에 따라 신청 절차가 바뀐다.")).isTrue()
+        assertThat(needsHeadlineContext("양 정상의 두 번째 회담")).isTrue()
     }
 
     @Test

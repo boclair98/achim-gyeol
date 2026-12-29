@@ -242,12 +242,13 @@
 .reading[data-font="large"] { --read-size: 22px; }
 .readingBar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding-block: 8px; border-bottom: 1px solid #bfd4ca; }
 .nextQuick { display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 44px; min-width: 44px; padding-inline: 12px; border-radius: 8px; color: #fff; background: var(--accent); font-size: 14px; font-weight: 700; text-decoration: none; }
-.fontControls { display: flex; gap: 1px; align-items: center; margin-left: auto; background: var(--wash); border-radius: 8px; }
+.fontControls { display: flex; flex-wrap: wrap; gap: 1px; align-items: center; margin-left: auto; background: var(--wash); border-radius: 8px; }
 .fontControls span { align-self: stretch; display: flex; align-items: center; color: var(--muted); background: var(--paper); padding-right: 12px; font-weight: 600; font-size: 14px; }
 .fontControls button {
+  flex: 1 0 auto;
   min-width: 44px;
   min-height: 44px;
-  padding: 0;
+  padding: 0 .22em;
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;

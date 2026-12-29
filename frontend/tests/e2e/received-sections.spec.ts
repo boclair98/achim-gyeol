@@ -15,6 +15,30 @@ async function loadSections(page: Page, categories: string[], leadImageUrl?: str
   return page.locator("[data-received-story]");
 }
 
+test("글자 크기 선택은 200% 확대해도 레이블 양옆에 여백이 있다", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const rows = await loadSections(page, ["사회", "문화"]);
+  await rows.first().click();
+  const controls = page.getByRole("group", { name: "글자 크기" });
+  await expect(controls).toBeVisible();
+  const insets = await controls.evaluate(async group => {
+    await document.fonts.ready;
+    const buttons = [...group.querySelectorAll("button")];
+    for (const button of buttons) button.style.fontSize = parseFloat(getComputedStyle(button).fontSize) * 2 + "px";
+    return buttons.map(button => {
+      const range = document.createRange();
+      range.selectNodeContents(button);
+      const label = range.getBoundingClientRect(), rect = button.getBoundingClientRect();
+      return Math.min(label.left - rect.left, rect.right - label.right);
+    });
+  });
+  expect(insets).toHaveLength(3);
+  expect(Math.min(...insets)).toBeGreaterThanOrEqual(5);
+  await controls.getByRole("button", { name: "크게" }).press("Space");
+  await expect(controls.getByRole("button", { name: "크게" })).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+});
+
 test("edition sections reflect actual counts and preserve editorial order, story identity and return focus", async ({ page }) => {
   const categories = Array.from({ length: 19 }, (_, index) =>
     index === 18 ? "e스포츠" : index % 3 === 0 ? "사회" : "문화");
@@ -53,6 +77,7 @@ test("a category stays one reading sequence through next, last, return and resum
   const opener = page.locator("#received-story-8101");
   await opener.press("Enter");
   await expect(page.getByLabel("경제 3건 중 1번째")).toBeVisible();
+  await expect(page.getByRole("group", { name: "경제 3건 중 1번째" })).toBeVisible();
   await page.getByRole("link", { name: "다음 경제 기사", exact: true }).press("Enter");
   await expect(page).toHaveURL(/#news-8103$/);
   await expect(page.getByLabel("경제 3건 중 2번째")).toBeVisible();

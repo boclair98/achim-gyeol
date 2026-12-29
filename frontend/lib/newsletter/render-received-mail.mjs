@@ -33,6 +33,7 @@ function renderHtml(name, dateLabel, link, stories, rows, compact) {
 <meta name="color-scheme" content="light"><title>${escapeHtml(name)} 뉴스레터</title></head>
 <body style="margin:0;background:${canvas};color:${ink};font-family:${font};${wrapping}">
 <div style="display:none;max-height:0;overflow:hidden" aria-hidden="true">${summary}</div>
+<div role="main">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:${canvas}"><tr><td align="center" style="padding:12px 8px">
 <!--[if mso]><table role="presentation" width="640" align="center"><tr><td><![endif]-->
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;table-layout:fixed;background:#fff;text-align:left;font-family:${font}">
@@ -53,6 +54,7 @@ function renderHtml(name, dateLabel, link, stories, rows, compact) {
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table>
+</div>
 </body></html>`;
 }
 

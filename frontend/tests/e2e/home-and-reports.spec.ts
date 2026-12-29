@@ -26,6 +26,26 @@ async function serveIssue(page: Page) {
   await page.route("**/api/briefings/**", r => r.fulfill({ json: data }));
 }
 
+test("홈에 지정한 날짜는 최신 발행 지연으로 안내하지 않는다", async ({ page }) => {
+  await serveIssue(page);
+  await page.goto("/?date=" + issue);
+  await expect(page.locator(".front-story h3")).toHaveText(titles);
+  await expect(page.locator("main")).not.toContainText(/최근 발행한 뉴스|새 발행|주말에는 발행/);
+  await page.getByRole("link", { name: "최근 뉴스 보기" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.locator(".issue-notice")).toContainText("주말에는 발행");
+});
+
+test("홈에서 잘못된 날짜를 다시 요청하지 않고 최근 뉴스로 돌아간다", async ({ page }) => {
+  await serveIssue(page);
+  await page.goto("/?date=2026-02-30");
+  const error = page.getByRole("alert").filter({ hasText: "날짜" });
+  await expect(error).toContainText("날짜");
+  await expect(error.getByRole("button", { name: "다시 시도" })).toHaveCount(0);
+  await error.getByRole("link", { name: "최근 뉴스 보기" }).click();
+  await expect(page.locator(".front-story h3")).toHaveText(titles);
+});
+
 test("weekend home puts the real issue before alerts and links every headline once", async ({ page }) => {
   await serveIssue(page);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -165,6 +185,31 @@ test("keyboard users can close the report with Escape after a failed or successf
   expect(attempts).toBe(2);
 });
 
+test("공개되지 않은 발행본과 일시 오류를 구분하고 저장된 기사로 대체하지 않는다", async ({ page }) => {
+  let status = 200;
+  await page.route("**/api/briefings/*", route => status === 200
+    ? route.fulfill({ json: data }) : route.fulfill({ status }));
+  for (const path of ["/", "/briefing/", "/briefing/delivery/"]) {
+    status = 200;
+    const url = path === "/" ? path : path + "?date=" + data.briefingDate;
+    await page.goto(url);
+    await expect(page.getByText(data.stories[0].title, { exact: true }).first()).toBeVisible();
+    status = path === "/" ? 404 : 410;
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "지금은 공개된 발행본이 없어요" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "지난 뉴스 보기", exact: true })).toBeVisible();
+    await expect(page.getByText(data.stories[0].title, { exact: true })).toHaveCount(0);
+    const retry = page.getByRole("button", { name: path === "/" ? "다시 시도" : "다시 불러오기" });
+    status = 503;
+    await retry.press("Enter");
+    await expect(page.getByRole("heading", { name: /못했어요/ })).toBeVisible();
+    await expect(page.getByText(data.stories[0].title, { exact: true })).toHaveCount(0);
+    status = 200;
+    await retry.click();
+    await expect(page.getByText(data.stories[0].title, { exact: true }).first()).toBeVisible();
+  }
+});
+
 test("unavailable and empty responses expose recovery without demo stories", async ({ page }) => {
   let attempt = 0;
   await page.route("**/api/briefings/today", r => {
@@ -179,4 +224,53 @@ test("unavailable and empty responses expose recovery without demo stories", asy
   await expect(page.locator(".front-story")).toHaveCount(0);
   await page.getByRole("button", { name: "다시 시도" }).click();
   await expect(page.locator(".front-story")).toHaveCount(3);
+});
+
+test("신고 양식은 공유와 같은 첫 줄을 유지하고 그 아래 기사 폭을 쓴다", async ({ page }) => {
+  await serveIssue(page);
+  await page.goto("/briefing/?date=" + issue + "&story=4559#news-4559");
+  const share = page.getByRole("button", { name: "공유", exact: true });
+  await page.getByRole("button", { name: "오류 신고", exact: true }).click();
+  const toggle = page.getByRole("button", { name: "신고 양식 닫기" });
+  const field = page.getByLabel(/문제가 된 문장/);
+  await expect(field).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const textbox = (await field.boundingBox())!;
+  const footer = (await page.locator("article[data-story-id] footer").boundingBox())!;
+  expect(textbox.width).toBeGreaterThanOrEqual(footer.width - 2);
+  expect(Math.abs((await toggle.boundingBox())!.y - (await share.boundingBox())!.y)).toBeLessThan(4);
+});
+
+test("기사 신고를 누르면 실패와 완료에 초점이 남고 다른 동작으로 이동한 초점은 지킨다", async ({ page, isMobile }) => {
+  await serveIssue(page);
+  let attempts = 0;
+  let finish!: () => void;
+  const waiting = new Promise<void>(resolve => { finish = resolve; });
+  await page.route("**/api/stories/*/feedback", async route => {
+    attempts++;
+    if (attempts === 2) await waiting;
+    await route.fulfill({ status: attempts === 3 ? 204 : 503 });
+  });
+  await page.goto("/briefing/delivery/?date=" + issue + "&story=4559#news-4559");
+  const opener = page.getByRole("button", { name: "오류 신고", exact: true });
+  await opener.click();
+  const text = page.getByLabel(/문제가 된 문장/);
+  await text.fill("응답을 기다리다 다른 버튼으로 이동합니다.");
+  const send = page.getByRole("button", { name: "신고 보내기" });
+  if (isMobile) await send.tap();
+  else await send.click();
+  const retry = page.getByRole("button", { name: "다시 시도", exact: true });
+  await expect(retry).toBeFocused();
+  await retry.press("Enter");
+  await expect(page.getByRole("button", { name: "보내는 중" })).toBeDisabled();
+  const share = page.getByRole("button", { name: "공유", exact: true });
+  await share.focus();
+  finish();
+  await expect(retry).toBeEnabled();
+  await expect(share).toBeFocused();
+  if (isMobile) await retry.tap();
+  else await retry.click();
+  await expect(page.getByRole("status").filter({ hasText: "오류 신고를 접수했습니다." })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(opener).toBeFocused();
 });

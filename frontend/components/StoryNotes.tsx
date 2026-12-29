@@ -137,8 +137,8 @@ export function ReadingGuide({ story, example }: { story: Story; example?: Retur
   </aside>;
 }
 
-export function linkedClaims(story: Story) {
-  return articleEvidence(story).flatMap(claim => {
+export function linkedClaims(story: Story, evidence = articleEvidence(story)) {
+  return evidence.flatMap(claim => {
     const sources = claim.sources.flatMap(source => {
       const href = safeNewsUrl(source?.url);
       return href ? [{ href, name: source.publisher || new URL(href).hostname, publishedAt: source.publishedAt }] : [];
@@ -147,9 +147,9 @@ export function linkedClaims(story: Story) {
   });
 }
 
-export function ClaimDetails({ story, claims, supplemental, label, referenceIndexes }: {
+export function ClaimDetails({ story, claims, supplemental, label, referenceIndexes, titleReference }: {
   story: Story; claims: ReturnType<typeof linkedClaims>; supplemental: string[]; label: string;
-  referenceIndexes: readonly number[];
+  referenceIndexes: readonly number[]; titleReference: number;
 }) {
   if (!claims.length && !supplemental.length) return null;
   return <details className={styles.evidence} open={showAdditionalFigures(story)}
@@ -161,11 +161,11 @@ export function ClaimDetails({ story, claims, supplemental, label, referenceInde
         <p>{text}</p>
         <div>{sources.map(({ href, name }, i) =>
           <a key={i} href={href} target="_blank" rel="noopener noreferrer">{name}<ArrowUpRight size={15} aria-hidden="true" /></a>)}
-          {referenceIndexes.includes(index) && <button type="button" className={styles.returnToText} onClick={() => {
+          {(index === titleReference || referenceIndexes.includes(index)) && <button type="button" className={styles.returnToText} onClick={() => {
             const origin = document.getElementById("reference-" + index);
             origin?.focus({ preventScroll: true });
             origin?.scrollIntoView({ block: "center", behavior: "instant" });
-          }}><CornerLeftUp size={15} aria-hidden="true" />본문으로 돌아가기</button>}
+          }}><CornerLeftUp size={15} aria-hidden="true" />{index === titleReference ? "제목으로 돌아가기" : "본문으로 돌아가기"}</button>}
         </div>
       </li>)}</ol>
     </>}

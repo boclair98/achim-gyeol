@@ -39,7 +39,7 @@ test("future feature choices stay readable at product viewports", async ({ page 
 
 test("complete deletion clears every app-owned device key", async ({ page }) => {
   await page.route("**/api/reader/data", async (route) => {
-    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ deletedPreferences: 1 }) });
+    await route.fulfill({ json: { deletedPreferences: 1, deletedSubscriptions: 0, deletedFeedback: 0, deletedEvents: 0 } });
   });
   await page.goto("/preferences/");
   await page.evaluate(() => {
@@ -75,6 +75,50 @@ test("public pages avoid technical implementation copy", async ({ page }) => {
     await page.goto(path);
     await expect(page.locator("body")).not.toContainText(technicalCopy);
   }
+});
+
+test("존재하지 않는 화면에서 지난 뉴스로 돌아갈 수 있다", async ({ page }) => {
+  const response = await page.goto("/moved/old/");
+  expect(response?.status()).toBe(404);
+  const html = await response!.text();
+  expect(html).toContain('aria-label="아침결 홈"');
+  expect(html).toContain('href="/archive/"');
+  await expect(page.getByRole("heading", { name: "페이지를 찾을 수 없어요" })).toBeVisible();
+  await expect(page.getByRole("banner").getByRole("link", { name: /알림/ })).toHaveAttribute("href", "/preferences/#notifications");
+  await page.getByRole("main").getByRole("link", { name: "지난 뉴스에서 찾기" }).press("Enter");
+  await expect(page).toHaveURL(/\/archive\/?$/);
+});
+
+test("공개 페이지의 검색 경로와 실제 문서의 제목을 일치시킨다", async ({ request }) => {
+  const origin = "https://morningnews.coders.kr";
+  const robots = await request.get("/robots.txt");
+  expect(robots.status()).toBe(200);
+  expect(await robots.text()).toContain("Sitemap: " + origin + "/sitemap.xml");
+  const xml = await (await request.get("/sitemap.xml")).text();
+  const pages = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(match => match[1]);
+  expect(pages.sort()).toEqual(["/", "/archive/", "/briefing/", "/privacy/", "/terms/", "/trust/"]
+    .map(route => origin + route));
+  for (const url of pages) {
+    const html = await (await request.get(new URL(url).pathname)).text();
+    expect(html).toContain('rel="canonical" href="' + url + '"');
+    expect(html).toContain('property="og:url" content="' + url + '"');
+    expect(html).not.toContain('name="robots" content="noindex');
+  }
+  for (const path of ["/studio/", "/preferences/", "/briefing/delivery/", "/briefing/delivery/preview/"]) {
+    expect(await (await request.get(path)).text()).toContain('name="robots" content="noindex');
+  }
+});
+
+test("홈 화면에 추가할 아이콘의 실제 크기와 설치 정보가 일치한다", async ({ request }) => {
+  const manifest = await (await request.get("/manifest.webmanifest")).json();
+  for (const size of [192, 512]) {
+    const icon = manifest.icons.find((entry: { sizes: string }) => entry.sizes === size + "x" + size);
+    expect(icon?.type).toBe("image/png");
+    const png = await (await request.get(icon.src)).body();
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([size, size]);
+  }
+  const html = await (await request.get("/")).text();
+  expect(html).toMatch(/rel="apple-touch-icon"[^>]*href="[^"]+\.png"/);
 });
 
 test("PWA manifest and service worker assets are deployable", async ({ request }) => {

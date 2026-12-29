@@ -1,6 +1,7 @@
 import type { Briefing, Story } from './briefing';
 
 export const lastLiveBriefingKey = 'achim-gyeol-last-live-briefing';
+export const lastReceivedEditionKey = 'achim-gyeol-last-received-edition';
 export const editionPageSize = 12;
 export type EditionView = {
   category: string;
@@ -94,7 +95,9 @@ export function parseLiveBriefing(value: unknown): Briefing {
     if (text.some(field => field != null && typeof field !== 'string')) throw new Error('Invalid story text');
     if (!validSources(story.sources)) throw new Error('Invalid source');
     if (story.claims != null && (!Array.isArray(story.claims) || story.claims.some(claim =>
-      typeof claim?.statement !== 'string' || !validSources(claim.sources)))) throw new Error('Invalid evidence');
+      typeof claim?.statement !== 'string' || !validSources(claim.sources) ||
+      (claim.reviewFigures !== undefined && (!Array.isArray(claim.reviewFigures) ||
+        claim.reviewFigures.some(figure => typeof figure !== 'string' || !figure.trim())))))) throw new Error('Invalid evidence');
     if (story.corrections != null && (!Array.isArray(story.corrections) || story.corrections.some(correction =>
       typeof correction?.reason !== 'string' || typeof correction.correctedAt !== 'string' ||
       (correction.changes != null && (!Array.isArray(correction.changes) ||
@@ -104,11 +107,83 @@ export function parseLiveBriefing(value: unknown): Briefing {
   return data;
 }
 
-export function cachedLiveBriefing(value: string | null): Briefing | null {
+function cacheable(edition: Briefing) {
+  return edition.productionReady === true && edition.stories.length > 0
+    && !!edition.briefingDate && validEditionDate(edition.briefingDate);
+}
+
+type SavedIssue = { data: Briefing; savedAt?: number };
+
+export function savedTime(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= Date.now()
+    ? value : undefined;
+}
+
+// A local receipt time is not a publication, dispatch, verification or correction time.
+export function savedTimeLabel(time?: number): string {
+  if (!time) return '';
+  const local = new Date(time + 9 * 3_600_000);
+  const clock = local.toISOString().slice(11, 16);
+  return `${local.getUTCFullYear()}년 ${local.getUTCMonth() + 1}월 ${local.getUTCDate()}일 ${clock} 저장 · 한국 시간`;
+}
+
+function restoreIssue(value: string | null): SavedIssue | null {
   try {
-    const data = parseLiveBriefing(JSON.parse(value ?? 'null'));
-    return data.productionReady === true && data.stories.length > 0 && !!data.briefingDate && validEditionDate(data.briefingDate) ? data : null;
+    const { deviceSavedAt, ...fields } = JSON.parse(value ?? 'null');
+    const data = parseLiveBriefing(fields);
+    return cacheable(data) ? { data, savedAt: savedTime(deviceSavedAt) } : null;
   } catch { return null; }
+}
+
+export function cachedLiveBriefing(value: string | null): Briefing | null {
+  return restoreIssue(value)?.data ?? null;
+}
+
+// Keep the last date opened by link and the last /today response. If both
+// refer to the same issue, a correction or withdrawal applies to both keys.
+export function editionStorage(storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>) {
+  const keys = [lastLiveBriefingKey, lastReceivedEditionKey];
+  function get(key: string) {
+    try { return restoreIssue((storage ?? localStorage).getItem(key)); } catch { return null; }
+  }
+  function snapshot(requested: string) {
+    if (!requested) return get(lastLiveBriefingKey);
+    return keys.map(get).find(issue => issue?.data.briefingDate === requested) ?? null;
+  }
+  function remove(key: string) {
+    try { (storage ?? localStorage).removeItem(key); } catch { /* Storage can be unavailable. */ }
+  }
+  return {
+    recent() {
+      const days = new Map<string, SavedIssue>();
+      for (const item of keys.map(get)) {
+        const day = item?.data.briefingDate;
+        if (item && day && !days.has(day)) days.set(day, item);
+      }
+      return [...days].sort(([a], [b]) => b.localeCompare(a));
+    },
+    snapshot,
+    read(requested: string) { return snapshot(requested)?.data ?? null; },
+    save(requested: string, data: Briefing, receivedAt = Date.now()) {
+      if (!cacheable(data) || (requested && data.briefingDate !== requested)) return;
+      const target = requested ? lastReceivedEditionKey : lastLiveBriefingKey;
+      const json = JSON.stringify({ ...data, deviceSavedAt: receivedAt });
+      for (const key of keys) {
+        if (key !== target && get(key)?.data.briefingDate !== data.briefingDate) continue;
+        try { (storage ?? localStorage).setItem(key, json); } catch {
+          // A failed write must not leave an older same-date copy ahead of a correction.
+          if (get(key)?.data.briefingDate === data.briefingDate) remove(key);
+        }
+      }
+    },
+    withdraw(requested: string) {
+      const date = requested || get(lastLiveBriefingKey)?.data.briefingDate;
+      for (const key of keys) {
+        if ((!requested && key === lastLiveBriefingKey) || (date && get(key)?.data.briefingDate === date)) remove(key);
+      }
+      return date;
+    },
+  };
 }
 
 export function storyLead(story: Story): string {
@@ -116,11 +191,23 @@ export function storyLead(story: Story): string {
   return lead || story.summary.trim().split(/(?<=[.!?。])\s+/)[0] || story.title;
 }
 
+export function figureKind(values: readonly string[]) {
+  if (values.length && values.every(value => /^(?=.*[년월])(?:\d{4}년\s*)?(?:\d{1,2}월\s*)?(?:\d{1,2}일)?$/u.test(value))) return '날짜';
+  if (values.length && values.every(value => /(?:원|달러|유로|엔|위안)(?: 미만| 초과)?$/u.test(value))) return '금액';
+  return '수치';
+}
+
 export function confirmationLabel(story: Story) {
   switch (story.verificationStatus) {
     case 'CONFLICTING': return '출처 내용 다름';
     case 'SINGLE_SOURCE': return '원문 한 곳';
-    case 'DEVELOPING': return '추가 확인 중';
+    case 'DEVELOPING': {
+      if (story.title.trimEnd().endsWith(' 확인 중')) return null;
+      const values = story.corrections?.length ? [] : story.claims?.flatMap(claim => claim.reviewFigures ?? []);
+      if (!values?.length) return '추가 확인 중';
+      const subject = figureKind(values);
+      return subject === '수치' ? '일부 수치 확인 중' : subject + ' 확인 중';
+    }
     default: return null;
   }
 }

@@ -48,6 +48,72 @@ async function readArticle(page: Page, row: Locator) {
 }
 
 for (const reader of readers) {
+
+  test(reader.name + "에서 근거 문장이 제목과 같으면 제목에서 직접 대조하고 같은 문장을 연달아 읽지 않는다", async ({ page }) => {
+    const title = "경기와 강원 일부 지역에는 한파특보가 내려져 있다.";
+    const lead = "30일 아침 최저기온이 영하 11도까지 내려가겠다.";
+    const row = await openList(page, reader, {
+      title, oneLineSummary: title, summary: lead + " " + title,
+      claims: [{ statement: lead, sources: [], reviewFigures: ["30일"] }, { statement: title, sources }],
+    });
+    const article = await readArticle(page, row);
+    await expect(article.getByRole("heading", { name: title })).toBeVisible();
+    const body = article.locator("[data-article-body]");
+    await expect(body).toContainText(lead);
+    await expect(body).not.toContainText(title, { timeout: 1500 });
+    await expect(body.getByRole("button", { name: /30일/ })).toBeVisible();
+    await body.getByRole("button", { name: /30일/ }).click();
+    await expect(article.locator("aside")).toContainText("구체적인 이유는 기록돼 있지 않아요");
+    const reference = article.getByRole("button", { name: "제목 근거 2건 보기" });
+    await reference.press("Enter");
+    const claim = article.locator("li").filter({ has: page.getByText(title, { exact: true }) });
+    await expect(claim).toBeFocused();
+    await expect(claim.getByRole("link")).toHaveCount(2);
+    await claim.getByRole("button", { name: "제목으로 돌아가기" }).click();
+    await expect(reference).toBeFocused();
+  });
+
+  test(reader.name + "에서 확인 중인 날짜는 해당 문장 옆에서 표시하고 설명으로 연결한다", async ({ page }) => {
+    const first = "금융당국이 부동산 PF 규제 완화를 2027년 6월까지 연장한다.";
+    const second = "이번 연장은 사업장 정리·재구조화와 신규 자금 공급을 계속 지원하기 위한 조치다.";
+    const row = await openList(page, reader, {
+      title: "부동산 PF 규제 완화, 연장 기한 확인 중",
+      summary: first + " " + second,
+      uncertainty: "두 매체의 기사 제목과 요약만으로는 ‘2027년 6월’의 값과 조건을 모두 확인하지 못했습니다.",
+      claims: [
+        { statement: first, sources: sources.slice(0, 1), reviewFigures: ["2027년 6월"] },
+        { statement: second, sources },
+      ],
+    });
+    const article = await readArticle(page, row);
+    const body = article.locator("[data-article-body]");
+    const caution = body.getByRole("button", { name: /날짜 확인 중/ });
+    await expect(caution).toHaveCount(1);
+    await expect(caution).toHaveAccessibleName(/^날짜 확인 중 · 이유 보기.*2027년 6월/);
+    await expect(body.locator(":scope > div").filter({ hasText: first })).toContainText("날짜 확인 중");
+    await expect(body.getByRole("button", { name: /1번째 문장 근거 1건/ })).toBeVisible();
+    const url = page.url();
+    await caution.press("Enter");
+    const note = article.locator("aside").filter({ hasText: "‘2027년 6월’" });
+    await expect(note).toBeFocused();
+    await expect(note).toBeInViewport();
+    await expect(page).toHaveURL(url);
+  });
+
+  test(reader.name + "에서 날짜와 기간을 구분하기 어려운 수치는 단위와 함께 표시한다", async ({ page }) => {
+    const statement = "30일 아침 최저기온이 영하 11도까지 내려가겠다.";
+    const row = await openList(page, reader, {
+      title: "경기와 강원 일부 지역에는 한파특보가 내려져 있다.", summary: statement,
+      uncertainty: "두 매체의 기사 제목과 요약만으로는 ‘30일’의 값과 조건을 모두 확인하지 못했습니다.",
+      claims: [{ statement, sources: [], reviewFigures: ["30일"] }],
+    });
+    const article = await readArticle(page, row);
+    const caution = article.locator("[data-article-body]").getByRole("button", { name: "‘30일’ 확인 중 · 이유 보기", exact: true });
+    await expect(caution).toHaveText("‘30일’ 확인 중 · 이유 보기");
+    await caution.click();
+    await expect(article.locator("aside").filter({ hasText: "‘30일’" })).toBeFocused();
+  });
+
   test(reader.name + "의 중복 인용은 실제로 연결된 본문에만 복귀 버튼을 둔다", async ({ page }) => {
     const statement = "원·달러 환율이 하락했다.";
     const row = await openList(page, reader, {

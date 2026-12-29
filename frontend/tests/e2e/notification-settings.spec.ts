@@ -101,7 +101,7 @@ for (const otherDeviceActive of [false, true]) {
     await page.route("**/api/reader/preferences", route => {
       const consent = !calls.includes("DELETE subscriptions") || otherDeviceActive;
       if (route.request().method() === "PUT") saved = route.request().postDataJSON();
-      return route.fulfill({ json: { categories: "경제,금융", digestSize: "standard", consent } });
+      return route.fulfill({ json: { categories: "경제,금융", digestSize: saved?.digestSize ?? "standard", consent } });
     });
     await page.goto("/preferences/");
     await expect(page.locator(".choice-grid button[aria-pressed=true]")).toHaveCount(2);
@@ -110,7 +110,8 @@ for (const otherDeviceActive of [false, true]) {
     await expect(page.locator("#notifications")).toContainText("해지했어요");
     await page.getByRole("button", { name: "설정 저장", exact: true }).click();
     await expect(page.getByRole("status")).toContainText("저장했습니다");
-    expect(saved).toMatchObject({ categories: ["경제", "금융"], digestSize: "deep", consent: otherDeviceActive });
+    expect(saved).toEqual({ categories: ["경제", "금융"], digestSize: "deep" });
+    await expect(page.getByRole("checkbox", { name: /브리핑 수신/ })).toBeChecked({ checked: otherDeviceActive });
     expect(calls).not.toContain("POST subscriptions");
   });
 }
@@ -142,6 +143,29 @@ test("blocked permission explains recovery and the iPhone entry explains install
   expect(calls).toEqual([]);
 });
 
+test("clearing data in either tab does not clear a browser permission block", async ({ page, context }) => {
+  const second = await context.newPage();
+  for (const tab of [page, second]) {
+    await mockDevice(tab, "denied");
+    await pushRoutes(tab);
+    await tab.goto("/preferences/");
+    await expect(tab.locator("#notifications")).toContainText("권한 차단");
+    await expect(tab.getByRole("button", { name: "설정 저장", exact: true })).toBeEnabled();
+  }
+  await page.route("**/api/reader/data", route => route.fulfill({ json: {
+    deletedPreferences: 0, deletedSubscriptions: 0, deletedFeedback: 0, deletedEvents: 0,
+  } }));
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "전체 데이터 삭제" }).click();
+  await expect(page.getByRole("status")).toContainText("모두 삭제했습니다");
+  await expect(second.getByRole("button", { name: "다시 연결", exact: true })).toBeVisible();
+  for (const tab of [page, second]) {
+    await expect(tab.locator("#notifications")).toContainText("권한 차단");
+    await expect(tab.getByRole("button", { name: "상태 다시 확인" })).toBeEnabled();
+    await expect(tab.locator("#notifications").getByRole("button", { name: "무료 알림 받기" })).toHaveCount(0);
+  }
+});
+
 test("server refusal during unsubscribe keeps registration and offers retry", async ({ page }) => {
   await mockDevice(page, "granted", true);
   const calls = await pushRoutes(page, true);
@@ -156,4 +180,26 @@ test("server refusal during unsubscribe keeps registration and offers retry", as
   await stop.click();
   await expect(device).toContainText("해지했어요");
   expect(calls).not.toContain("POST subscriptions");
+});
+
+test("only a 204 receipt permits local unsubscribe and clearing the saved endpoint", async ({ page }) => {
+  await mockDevice(page, "granted", true);
+  await pushRoutes(page, true);
+  await page.goto("/preferences/#notifications");
+  const device = page.locator("#notifications");
+  const stop = device.getByRole("button", { name: "알림 해지" });
+  const key = "achim-gyeol-server-subscription";
+  await page.evaluate(key => localStorage.setItem(key, "https://notifications.invalid/mock"), key);
+  for (const status of [202, 200]) {
+    await page.route("**/api/push/subscriptions", route => route.fulfill({ status, contentType: "text/html", body: "pending" }), { times: 1 });
+    await stop.click();
+    await expect(device).toContainText("응답을 확인하지 못했어요");
+    await expect(device).not.toContainText("해지했어요");
+    await expect(stop).toBeEnabled();
+    expect(await page.evaluate(key => localStorage.getItem(key), key)).not.toBeNull();
+    expect(await page.evaluate(async () => Boolean(await (await navigator.serviceWorker.ready).pushManager.getSubscription()))).toBe(true);
+  }
+  await stop.click();
+  await expect(device).toContainText("해지했어요");
+  expect(await page.evaluate(key => localStorage.getItem(key), key)).toBeNull();
 });

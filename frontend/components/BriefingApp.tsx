@@ -2,12 +2,12 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { ArrowRight, ChevronRight, Clock3 } from "lucide-react";
 import { SiteFooter, SiteHeader, NotificationLink } from "@/components/SiteChrome";
 import { ReportIssue } from "@/components/ReportIssue";
 import type { Briefing, Story } from "@/lib/briefing";
-import { confirmationLabel, editionSourceCount, newsPhotoUrl, validEditionDate } from "@/lib/daily-letter";
+import { confirmationLabel, editionSourceCount, newsPhotoUrl, savedTimeLabel, validEditionDate } from "@/lib/daily-letter";
 import { coreStories, coverageDate, editionReadingTime, formatIssueDate, issueNotice, nextAlertLabel, storyHref } from "@/lib/edition";
 import { useReceivedEdition } from "@/lib/use-received-edition";
 import { frontPageDetail } from "@/lib/received-reading";
@@ -20,15 +20,18 @@ function useKoreaSchedule() {
     let timer: number;
     function sync() {
       window.clearTimeout(timer);
+      if (document.visibilityState === "hidden") return;
       setNow(new Date());
       timer = window.setTimeout(sync, 60_000 - Date.now() % 60_000);
     }
     sync();
     window.addEventListener("pageshow", sync);
+    window.addEventListener("focus", sync);
     document.addEventListener("visibilitychange", sync);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener("pageshow", sync);
+      window.removeEventListener("focus", sync);
       document.removeEventListener("visibilitychange", sync);
     };
   }, []);
@@ -36,15 +39,28 @@ function useKoreaSchedule() {
 }
 
 export function BriefingApp() {
-  const { result, retry } = useReceivedEdition();
   const now = useKoreaSchedule();
+  const [report, setReport] = useState<{ date: string; withdrawn?: boolean }>();
+  const trackReport = useCallback((date?: string) => {
+    setReport(current => current?.date === date ? current : date ? { date } : undefined);
+  }, []);
+  const onWithdraw = useCallback((date?: string) => {
+    setReport(current => current && (!date || current.date === date) ? { ...current, withdrawn: true } : current);
+  }, []);
+  const { date: requestedDate, result, refreshing, retry } = useReceivedEdition(false, {
+    now, pauseRefresh: Boolean(report && !report.withdrawn), onWithdraw,
+  });
   const edition = result.data?.productionReady && result.data.briefingDate && validEditionDate(result.data.briefingDate)
     ? result.data : undefined;
   const date = edition?.briefingDate;
   const loading = result.state === "loading";
-  const unavailable = result.state === "error" || result.state === "invalid";
+  const unavailable = result.state === "error";
+  const invalid = result.state === "invalid";
+  const withdrawn = result.state === "withdrawn";
+  const cleared = result.state === "cleared";
   const coverage = date && (edition?.coverageDate && validEditionDate(edition.coverageDate) ? edition.coverageDate : coverageDate(date));
-  const notice = date && now ? issueNotice(date, now) : "";
+  const notice = date && now && !requestedDate ? issueNotice(date, now) : "";
+  const latestLink = requestedDate && <a className="latest-link" href={base + "/"}>최근 뉴스 보기</a>;
   const duration = edition && editionReadingTime(edition.readMinutes);
 
   useEffect(() => {
@@ -63,36 +79,51 @@ export function BriefingApp() {
           <p className="issue-coverage">{date && coverage && <time dateTime={coverage}>
             {coverage.slice(0, 4) === date.slice(0, 4) ? formatIssueDate(coverage).slice(6, -4) : formatIssueDate(coverage).slice(0, -4)} 보도 기준
           </time>}</p>
+          <p className="issue-slot">다음 알림 <strong>{now ? nextAlertLabel(now) : "평일 오전 7시 30분"}</strong> <span>한국 시간</span></p>
         </div>
       </div>
       <section className="front-edition" id="archive" aria-labelledby="edition-heading" tabIndex={-1} aria-busy={loading}>
-        <div className="edition-rule">
-          <h2 id="edition-heading">주요 뉴스</h2>
-          {edition && date && edition.stories.length > 0 && <Link className="all-news-link" prefetch={false} href={"/briefing/?date=" + date}>
-            전체 뉴스 읽기 <span>{edition.stories.length}건</span>
-            {duration && <span className="issue-duration"><Clock3 size={15} aria-hidden="true" />{duration}</span>}
-            <ArrowRight size={18} aria-hidden="true"/>
-          </Link>}
-        </div>
-        {edition && date && (result.state === "cached" || notice) && <p className="issue-notice">
+        <h2 id="edition-heading">주요 뉴스</h2>
+        {edition && date && (result.state === "cached" || notice || latestLink) && <p className="issue-notice">
           {result.state === "cached" ? "이 기기에 저장된 발행본" : notice}
+          {edition.stories.length > 0 && latestLink}
         </p>}
-        {result.state === "cached" && <p className="edition-retry" role="status">최신 발행 여부를 확인하지 못했어요. <button onClick={retry}>다시 확인</button></p>}
+        {result.state === "cached" && <p className="edition-retry" role="status">
+          {result.receivedAt && <span className="saved-time">{savedTimeLabel(result.receivedAt)}</span>}
+          {requestedDate ? "이후 정정 내용을 불러오지 못했어요." : "최신 발행본과 정정 내용을 불러오지 못했어요."}{" "}
+          <button disabled={refreshing} onClick={retry}>{refreshing ? "확인 중" : "다시 확인"}</button>
+        </p>}
         {loading ? <div className="issue-placeholder" role="status">기사를 불러오고 있어요.</div>
           : edition && date && edition.stories.length > 0
-            ? <NewsFront briefing={edition} date={date} />
-            : <div className="issue-problem" role={unavailable ? "alert" : "status"}>
-              <h3>{unavailable ? "뉴스를 불러오지 못했어요." : "아직 읽을 수 있는 기사가 없어요."}</h3>
-              <p>{unavailable ? "연결을 확인한 뒤 다시 시도해 주세요." : "편집을 마친 기사가 발행되면 여기에 표시됩니다."}</p>
-              <button type="button" onClick={retry}>다시 시도</button>
+            ? <>
+              <NewsFront briefing={edition} date={date} />
+              <Link className="all-news-link" prefetch={false} href={"/briefing/?date=" + date}>
+                전체 뉴스 읽기 <span>{edition.stories.length}건</span>
+                {duration && <span className="issue-duration"><Clock3 size={15} aria-hidden="true" />{duration}</span>}
+                <ArrowRight size={18} aria-hidden="true"/>
+              </Link>
+            </>
+            : invalid ? <div className="issue-problem" role="alert">
+              <h3>주소에 적힌 날짜를 확인해 주세요.</h3>
+              <p>최근 뉴스를 보거나 지난 뉴스에서 발행일을 다시 고를 수 있어요.</p>
+              {latestLink}
+              <Link href="/archive/" prefetch={false}>지난 뉴스 보기</Link>
+            </div> : <div className="issue-problem" role={unavailable ? "alert" : "status"}>
+              <h3>{cleared ? "다른 창에서 기기 정보가 바뀌었어요"
+                : withdrawn ? (requestedDate ? "이 날짜에 공개된 발행본이 없어요" : "지금은 공개된 발행본이 없어요")
+                : unavailable ? "뉴스를 불러오지 못했어요." : "아직 읽을 수 있는 기사가 없어요."}</h3>
+              <p>{cleared ? "이전 기기의 기록을 닫았어요. 지금 설정으로 뉴스를 불러올 수 있어요."
+                : withdrawn ? "아직 발행되지 않았거나 공개가 중단된 뉴스예요. 지난 뉴스도 살펴보세요."
+                : unavailable ? "연결을 확인한 뒤 다시 시도해 주세요." : "편집을 마친 기사가 발행되면 여기에 표시됩니다."}</p>
+              <button type="button" onClick={retry}>{cleared ? "다시 연결" : "다시 시도"}</button>
+              {latestLink}
               <Link href="/archive/" prefetch={false}>지난 뉴스 보기</Link>
             </div>}
       </section>
       <section id="how-it-works" className="morning-reminder">
         <div>
-          <h2>평일 아침 7시 30분에 받아보세요</h2>
-          <p className="issue-slot">다음 정기 알림 <strong>{now ? nextAlertLabel(now) : "평일 오전 7시 30분"}</strong> <span>한국 시간</span></p>
-          <p>알림을 누르면 그날 뉴스가 열립니다. 주말에는 쉬어요.</p>
+          <h2>평일 아침 7시 30분 알림</h2>
+          <p>알림을 누르면 그날의 전체 뉴스가 열려요. 주말에는 쉬어요.</p>
         </div>
         <NotificationLink className="morning-cta" />
       </section>
@@ -102,7 +133,8 @@ export function BriefingApp() {
           <p>전날 보도에서 생활에 미치는 영향과 시급성을 살펴 주요 뉴스를 고릅니다. 출처가 많은 순서와는 다를 수 있어요.</p>
           <p>문장의 근거와 관련 보도를 구분하고, 추가로 확인할 부분과 정정한 내용을 기사에 남깁니다.</p>
           <Link href="/trust/" prefetch={false}>서비스 원칙 보기 <ChevronRight size={17} aria-hidden="true" /></Link>
-          {edition && <ReportIssue key={edition.id} stories={edition.stories} />}
+          {(edition || (report && !cleared)) && <ReportIssue
+            stories={edition?.stories ?? []} date={date} withdrawn={report?.withdrawn} onEditingChange={trackReport} />}
         </div>
         <div>
           <h2>자주 묻는 질문</h2>

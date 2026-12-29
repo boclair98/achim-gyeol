@@ -26,7 +26,9 @@ import org.springframework.context.event.EventListener
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionOperations
 import java.net.URI
 import java.time.LocalDate
 import java.time.LocalTime
@@ -308,11 +310,13 @@ class NewsBriefingGenerator(
     private val qualityGate: QualityGate,
     private val coveragePolicy: BriefingCoveragePolicy,
     private val editionRepository: BriefingEditionRepository,
+    private val transactions: TransactionOperations,
     private val imageResolver: ArticleImageResolver? = null,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private val zone = ZoneId.of("Asia/Seoul")
     private val coverageHoldMarker = "COVERAGE_GATE"
+    private val publicStates = setOf(EditorialState.AUTO_APPROVED, EditorialState.APPROVED, EditorialState.PUBLISHED)
     private val summaryCache = EditionSummaryCache()
     @Value("\${app.pipeline.max-candidates-per-category:14}") private var maxCandidatesPerCategory: Int = 14
     @Value("\${app.pipeline.max-articles-per-category:160}") private var maxArticlesPerCategory: Int = 160
@@ -322,36 +326,25 @@ class NewsBriefingGenerator(
     @Value("\${app.pipeline.minimum-importance-score:65}") private var minimumImportanceScore: Int = 65
     @Value("\${app.pipeline.require-human-approval:false}") private var requireHumanApproval: Boolean = false
     @Synchronized
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     fun generate(
         briefingDate: LocalDate = LocalDate.now(ZoneId.of("Asia/Seoul")),
         force: Boolean = false,
     ): GenerationResult {
-        if (!force) {
-            editionRepository.findByBriefingDate(briefingDate)
-                ?.takeIf(::shouldReuseExistingEdition)
-                ?.let { existing ->
-                val coverage = coveragePolicy.evaluate(existing.stories)
-                log.info("Morning briefing generation skipped because the edition already exists: date={}, stories={}", briefingDate, existing.stories.size)
-                return generationResult(
-                    briefingDate = briefingDate,
-                    coverageDate = briefingDate.minusDays(1),
-                    collectedArticles = 0,
-                    candidateClusters = 0,
-                    stories = existing.stories,
-                    rejectedCandidates = 0,
-                    coverage = coverage,
-                )
-            }
-        }
+        transactions.execute {
+            retainedEdition(editionRepository.findByBriefingDate(briefingDate), force)
+        }?.let { return it }
         check(newsProviders.isNotEmpty()) { "뉴스 공급원 API가 설정되지 않았습니다" }
         val summarizer = aiSummarizer ?: error("OpenAI API 키가 설정되지 않았습니다")
         val coverageDate = briefingDate.minusDays(1)
-        val previousStories = editionRepository.findTop4ByBriefingDateLessThanAndPipelineGeneratedTrueOrderByBriefingDateDesc(briefingDate)
-            .firstOrNull { previous ->
-                previous.editorialState in setOf(EditorialState.AUTO_APPROVED, EditorialState.APPROVED, EditorialState.PUBLISHED) &&
-                    previous.stories.isNotEmpty()
-            }?.stories.orEmpty()
+        // Materialize the comparison facts before releasing the DB connection.
+        val previousStories = transactions.execute {
+            editionRepository.findTop4ByBriefingDateLessThanAndPipelineGeneratedTrueOrderByBriefingDateDesc(briefingDate)
+                .asSequence().filter { (it.editorialState ?: EditorialState.AUTO_APPROVED) in publicStates }
+                .map { edition -> edition.stories.filter { (it.editorialState ?: EditorialState.AUTO_APPROVED) in publicStates } }
+                .firstOrNull { it.isNotEmpty() }.orEmpty()
+                .onEach { it.claims.size }
+        }.orEmpty()
         summaryCache.prepare(briefingDate)
         val usage = GenerationUsage()
         var collectedCount = 0
@@ -409,60 +402,59 @@ class NewsBriefingGenerator(
             else -> EditorialState.AUTO_APPROVED
         }
 
-        val edition = editionRepository.findByBriefingDate(briefingDate)
-            ?: BriefingEdition(
-                briefingDate = briefingDate,
-                lead = "",
-            )
         val usageThisRun = usage.totals()
         log.info("Morning AI usage: date={}, requests={}, measured={}, summaryCacheHits={}, standardEstimateUsd={}",
             briefingDate, usageThisRun.requests, usageThisRun.responsesMeasured, usageThisRun.cacheHits, usageThisRun.estimatedUsd)
-        // A failed model/provider pass must not erase an already readable edition.
-        // Throw before mutating the managed entity so its transaction rolls back;
-        // the job's failure notice also preserves existing non-empty editions.
-        check(stories.isNotEmpty() || edition.pipelineGenerated != true || edition.stories.isEmpty()) {
-            "새 요약에서 제공 가능한 기사가 없어 기존 ${edition.stories.size}건을 유지합니다. 뉴스 공급원·요약 오류를 확인해 주세요."
-        }
-        // Never overwrite a human correction with another automated pass.
-        val previousIds = edition.stories.mapNotNull { it.id }.toSet()
-        check(previousIds.isEmpty() || editionRepository.countCorrections(previousIds) == 0L) {
-            "정정 이력이 있는 발행판은 자동으로 다시 쓰지 않습니다."
-        }
-        edition.lead = if (stories.isEmpty()) {
-            "${coverageDate.monthValue}월 ${coverageDate.dayOfMonth}일 뉴스 수집은 완료했지만 자동 검증을 통과한 카드가 아직 없습니다. 원문 수집과 검증을 계속 진행하고 있습니다."
-        } else {
-            editionCoverageLead(coverageDate, stories)
-        }
-        edition.readMinutes = max(3, ceil(stories.size * 1.25).toInt())
-        edition.lastVerifiedAt = OffsetDateTime.now(zone)
-        if (stories.isNotEmpty() && edition.firstNewsReadyAt == null) edition.firstNewsReadyAt = edition.lastVerifiedAt
-        val operations = EditionOperationsMetrics(
-            usage = (readEditionOperations(edition.operationsMetrics)?.usage ?: EditionAiTotals()) + usageThisRun,
-            qualitySignals = EditionQualitySignals(
-                repeatStoriesDemoted = repeats.size,
-                titleSummaryDuplicates = stories.count { story ->
-                    normalizedEditorialText(story.title) == normalizedEditorialText(story.oneLineSummary.orEmpty())
-                },
-                storiesWithCaveats = stories.count { it.verificationStatus != VerificationStatus.VERIFIED || !it.uncertainty.isNullOrBlank() },
-                sameDayDuplicatesExcluded = sameDayDuplicates,
-                headlineFiguresNeedingReview = editorialStories.count(EditorialStory::figureNeedsReview),
-            ),
-        )
-        edition.operationsMetrics = writeEditionOperations(operations)
-        edition.pipelineGenerated = true
-        edition.editorialState = editionState
-        edition.approvedAt = if (editionState == EditorialState.AUTO_APPROVED) OffsetDateTime.now(zone) else null
-        edition.approvedBy = if (editionState == EditorialState.AUTO_APPROVED) "QUALITY_GATE" else null
-        edition.editorialPassApplied = editorialPass.applied
-        edition.editorialModel = editorialPass.model
-        edition.editorialDurationMillis = editorialPass.durationMillis
-        edition.editorialFallbackReason = editorialPass.fallbackReason
-        edition.replaceStories(stories, editionState)
-        editionRepository.save(edition)
+
+        // The provider may have taken minutes. Read again under the same lock as
+        // editorial changes, and never attach an edition from the earlier read.
+        transactions.execute {
+            val current = editionRepository.findForEditingByDate(briefingDate)
+            retainedEdition(current, force)?.let { return@execute it }
+            val edition = current ?: BriefingEdition(briefingDate = briefingDate, lead = "")
+            // A failed model/provider pass must not erase an already readable edition.
+            // Throw before mutating the managed entity so its transaction rolls back;
+            // the job's failure notice also preserves existing non-empty editions.
+            check(stories.isNotEmpty() || edition.pipelineGenerated != true || edition.stories.isEmpty()) {
+                "새 요약에서 제공 가능한 기사가 없어 기존 ${edition.stories.size}건을 유지합니다. 뉴스 공급원·요약 오류를 확인해 주세요."
+            }
+            edition.lead = if (stories.isEmpty()) {
+                "${coverageDate.monthValue}월 ${coverageDate.dayOfMonth}일 뉴스 수집은 완료했지만 자동 검증을 통과한 카드가 아직 없습니다. 원문 수집과 검증을 계속 진행하고 있습니다."
+            } else {
+                editionCoverageLead(coverageDate, stories)
+            }
+            edition.readMinutes = max(3, ceil(stories.size * 1.25).toInt())
+            edition.lastVerifiedAt = OffsetDateTime.now(zone)
+            if (stories.isNotEmpty() && edition.firstNewsReadyAt == null) edition.firstNewsReadyAt = edition.lastVerifiedAt
+            val operations = EditionOperationsMetrics(
+                usage = (readEditionOperations(edition.operationsMetrics)?.usage ?: EditionAiTotals()) + usageThisRun,
+                qualitySignals = EditionQualitySignals(
+                    repeatStoriesDemoted = repeats.size,
+                    titleSummaryDuplicates = stories.count { story ->
+                        normalizedEditorialText(story.title) == normalizedEditorialText(story.oneLineSummary.orEmpty())
+                    },
+                    storiesWithCaveats = stories.count { it.verificationStatus != VerificationStatus.VERIFIED || !it.uncertainty.isNullOrBlank() },
+                    sameDayDuplicatesExcluded = sameDayDuplicates,
+                    headlineFiguresNeedingReview = editorialStories.count(EditorialStory::figureNeedsReview),
+                ),
+            )
+            edition.operationsMetrics = writeEditionOperations(operations)
+            edition.pipelineGenerated = true
+            edition.editorialState = editionState
+            edition.approvedAt = if (editionState == EditorialState.AUTO_APPROVED) OffsetDateTime.now(zone) else null
+            edition.approvedBy = if (editionState == EditorialState.AUTO_APPROVED) "QUALITY_GATE" else null
+            edition.editorialPassApplied = editorialPass.applied
+            edition.editorialModel = editorialPass.model
+            edition.editorialDurationMillis = editorialPass.durationMillis
+            edition.editorialFallbackReason = editorialPass.fallbackReason
+            edition.replaceStories(stories, editionState)
+            editionRepository.save(edition)
+            null
+        }?.let { return it }
 
         if (!coverage.targetMet) {
             log.warn(
-                "Morning briefing will be delivered below the soft coverage target: date={}, stories={}, categories={}, reasons={}",
+                "Morning briefing below the soft coverage target: date={}, stories={}, categories={}, reasons={}",
                 briefingDate, coverage.storyCount, coverage.categoryCount, coverage.reasons.joinToString(),
             )
         }
@@ -481,13 +473,14 @@ class NewsBriefingGenerator(
                 .distinct()
                 .take(8),
             editorialPass = editorialPass,
+            readyForDelivery = editionState in publicStates && stories.isNotEmpty(),
         )
     }
 
     @Transactional
     fun persistUnavailableEdition(briefingDate: LocalDate, failure: String?) {
-        val existing = editionRepository.findByBriefingDate(briefingDate)
-        if (existing?.editorialState in setOf(EditorialState.HELD, EditorialState.REVIEW)) return
+        val existing = editionRepository.findForEditingByDate(briefingDate)
+        if (existing != null && hasEditorialDecision(existing)) return
         if (existing?.pipelineGenerated == true && existing.stories.isNotEmpty()) return
         val coverageDate = briefingDate.minusDays(1)
         val edition = existing ?: BriefingEdition(briefingDate = briefingDate, lead = "")
@@ -510,7 +503,7 @@ class NewsBriefingGenerator(
         usage: GenerationUsage,
     ): List<CandidateEvaluation> {
         if (clusters.isEmpty()) return emptyList()
-        // Build detached comparison data on the transaction thread, never in AI workers.
+        // Build comparison data before entering the AI workers.
         val prepared = clusters.map { cluster ->
             cluster to previousContext(cluster.category, cluster.articles.take(6).map(CollectedArticle::title), previousStories)
         }
@@ -597,11 +590,17 @@ class NewsBriefingGenerator(
         // Never turn an unconfirmed numeric claim into a headline or push lead. Keep the
         // whole alternative statement and only the reports supporting its figures.
         val directFacts = citedFacts.map { it.copy(sourceIndexes = evidence.matchingIndexes(it)) }
-        val safeAlternative = directFacts.firstOrNull {
+        val supported = directFacts.filter {
             it.statement.length <= 300 && it.sourceIndexes.size >= 2 && !evidence.needsReview(it.statement)
-        }?.statement
-        val headline = if (unsafeTitle) safeAlternative ?: return null else summary.title.trim()
-        val lead = if (unsafeLead) safeAlternative ?: headline else summary.oneLineSummary.trim()
+        }
+        val safeAlternative = supported.firstOrNull { !needsHeadlineContext(it.statement) }?.statement
+        val headline = if (unsafeTitle || needsHeadlineContext(summary.title)) {
+            safeAlternative ?: directFacts.firstOrNull()?.statement?.takeIf { evidence.needsReview(it) }?.let { first ->
+                supported.firstNotNullOfOrNull { reviewTopic(first, it.statement) }
+            } ?: return null
+        } else summary.title.trim()
+        val lead = if (unsafeLead || needsHeadlineContext(summary.oneLineSummary)) safeAlternative ?: headline
+            else summary.oneLineSummary.trim()
         val resolvedImage = imageResolver?.resolve(articles)
         val story = NewsStory(
             category = cluster.category,
@@ -635,15 +634,42 @@ class NewsBriefingGenerator(
         return EditorialStory(story, summary.importanceScore, cluster.rank, headlineNeedsReview)
     }
 
-    private fun shouldReuseExistingEdition(edition: BriefingEdition): Boolean {
-        if (edition.pipelineGenerated != true || edition.stories.isEmpty()) return false
-        // A publishable edition that missed the breadth target is still a valid
-        // partial result. Reuse it instead of regenerating forever at dispatch.
-        if (!coveragePolicy.evaluate(edition.stories).ready) return false
+    private fun hasEditorialDecision(edition: BriefingEdition): Boolean {
         val state = edition.editorialState ?: EditorialState.AUTO_APPROVED
-        if (state in setOf(EditorialState.AUTO_APPROVED, EditorialState.REVIEW, EditorialState.APPROVED, EditorialState.PUBLISHED)) return true
-        if (state == EditorialState.HELD && edition.approvedBy != coverageHoldMarker) return true
-        return false
+        // Older automatic holds carried a marker. A later manual hold may have
+        // kept that marker in historical rows, so also check the audit trail.
+        val coverageHold = state == EditorialState.HELD && edition.approvedBy == coverageHoldMarker &&
+            edition.id?.let { editionRepository.countManualHolds(it) == 0L } == true
+        if (state != EditorialState.AUTO_APPROVED && !coverageHold) return true
+        if (edition.stories.any {
+            val storyState = it.editorialState ?: EditorialState.AUTO_APPROVED
+            storyState != EditorialState.AUTO_APPROVED && !(coverageHold && storyState == EditorialState.HELD)
+        }) return true
+        val ids = edition.stories.mapNotNull { it.id }.toSet()
+        return ids.isNotEmpty() && (editionRepository.countCorrections(ids) > 0 || editionRepository.countStoryEdits(ids) > 0)
+    }
+
+    private fun retainedEdition(edition: BriefingEdition?, force: Boolean): GenerationResult? {
+        edition ?: return null
+        val manual = hasEditorialDecision(edition)
+        if (!manual && (force || edition.pipelineGenerated != true || edition.stories.isEmpty() ||
+                edition.editorialState == EditorialState.HELD)) return null
+
+        val visible = if ((edition.editorialState ?: EditorialState.AUTO_APPROVED) in publicStates) {
+            edition.stories.filter { (it.editorialState ?: EditorialState.AUTO_APPROVED) in publicStates }
+        } else emptyList()
+        log.info("Retained morning briefing: date={}, visible={}, editorialDecision={}", edition.briefingDate, visible.size, manual)
+        return generationResult(
+            briefingDate = edition.briefingDate,
+            coverageDate = edition.briefingDate.minusDays(1),
+            collectedArticles = 0,
+            candidateClusters = 0,
+            stories = visible,
+            rejectedCandidates = 0,
+            coverage = coveragePolicy.evaluate(visible),
+            generationWarnings = if (manual) listOf("편집 이력이 있는 발행판을 유지했습니다.") else emptyList(),
+            readyForDelivery = edition.pipelineGenerated == true && visible.isNotEmpty(),
+        )
     }
 
     private fun collectCoverageArticles(
@@ -747,6 +773,7 @@ class NewsBriefingGenerator(
         coverage: BriefingCoverageDecision,
         generationWarnings: List<String> = emptyList(),
         editorialPass: EditorialPassOutcome = EditorialPassOutcome(stories.toList(), applied = false),
+        readyForDelivery: Boolean,
     ) = GenerationResult(
         briefingDate = briefingDate,
         coverageDate = coverageDate,
@@ -757,8 +784,8 @@ class NewsBriefingGenerator(
         categoryCounts = stories.groupingBy { it.category.name }.eachCount().toSortedMap(),
         minimumDeliveryStories = coverage.minimumStories,
         minimumDeliveryCategories = coverage.minimumCategories,
-        deliveryReady = true,
-        deliveryBlockReasons = emptyList(),
+        deliveryReady = readyForDelivery,
+        deliveryBlockReasons = if (readyForDelivery) emptyList() else listOf("발송 가능한 공개 기사가 없습니다."),
         coverageTargetMet = coverage.targetMet,
         coverageWarnings = (coverage.reasons + generationWarnings).distinct(),
         editorialPassApplied = editorialPass.applied,

@@ -48,6 +48,15 @@ class WebPushServiceTest {
     }
 
     @Test
+    fun `provider credentials are never retained in diagnostics`() {
+        val details = listOf(
+            "Authorization: Bearer example-value", "Set-Cookie: session=example-value",
+            """{"p256dh":"example-value","auth":"example-value"}""",
+        )
+        details.forEach { body -> assertThat(providerResponseDiagnostic(403, body)).isEqualTo("HTTP 403") }
+    }
+
+    @Test
     fun `regular delivery covers Monday through Friday only`() {
         assertThat(allDeliveryWeekdays).containsExactly(1, 2, 3, 4, 5)
         assertThat(allDeliveryWeekdaysValue).isEqualTo("1,2,3,4,5")

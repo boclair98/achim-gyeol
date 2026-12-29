@@ -8,6 +8,7 @@ import kr.briefly.repository.ReaderEventRepository
 import kr.briefly.repository.ReaderPreferenceRepository
 import kr.briefly.domain.PushDeliveryAttempt
 import kr.briefly.domain.DeliveryState
+import kr.briefly.domain.EditorialState
 import kr.briefly.repository.BriefingEditionRepository
 import nl.martijndwars.webpush.Notification
 import nl.martijndwars.webpush.Encoding
@@ -71,6 +72,8 @@ data class PushConfigResponse(val enabled: Boolean, val publicKey: String)
 
 internal data class BriefingPreviewNotification(val title: String, val body: String, val briefingDate: LocalDate?)
 
+private fun String?.notificationHeadline() = this?.trim()?.takeIf { it.isNotBlank() && it.length <= 110 }
+
 internal fun briefingPreviewNotification(
     briefingDate: LocalDate?, storyCount: Int, readMinutes: Int, leadSummary: String?,
 ): BriefingPreviewNotification = if (briefingDate != null && storyCount > 0) {
@@ -79,7 +82,7 @@ internal fun briefingPreviewNotification(
             append("아침결 · ${briefingDate.monthValue}월 ${briefingDate.dayOfMonth}일 발행 · 뉴스 ${storyCount}건")
             if (readMinutes > 0) append(" · 약 ${readMinutes}분")
         },
-        leadSummary?.trim()?.takeIf { it.isNotBlank() && it.length <= 110 }
+        leadSummary.notificationHeadline()
             ?: "이날 발행한 뉴스와 출처를 확인하세요.",
         briefingDate,
     )
@@ -87,10 +90,12 @@ internal fun briefingPreviewNotification(
     BriefingPreviewNotification("아침결 · 알림 연결 확인", "웹푸시 연결을 확인했어요. 준비된 뉴스는 아침결에서 확인할 수 있어요.", null)
 }
 
-internal fun BriefingResponse.notification(): BriefingPreviewNotification {
-    val lead = stories.firstOrNull { it.id in coreStoryIds && it.corrections.isEmpty() }
-    return briefingPreviewNotification(briefingDate, stories.size, readMinutes, lead?.title)
-}
+private fun BriefingResponse.notificationLead() = stories
+    .firstOrNull { it.id in coreStoryIds && it.corrections.isEmpty() }
+    ?.takeIf { it.title.notificationHeadline() != null }
+
+internal fun BriefingResponse.notification(): BriefingPreviewNotification =
+    briefingPreviewNotification(briefingDate, stories.size, readMinutes, notificationLead()?.title)
 
 internal fun briefingNotificationUrl(publicUrl: String, briefingDate: LocalDate?): String =
     "${publicUrl.trimEnd('/')}/briefing/delivery/" + (briefingDate?.let { "?date=$it" } ?: "")
@@ -113,6 +118,19 @@ data class PushDeliverySummary(
     val failureReasons: List<String> = emptyList(),
 )
 
+data class ScheduledDispatchConfirmation(
+    val expectedBriefingDate: LocalDate,
+    val expectedEditionId: Long,
+    val expectedActiveSubscriptions: Int,
+    val expectedStoryIds: List<Long>,
+    val expectedRevision: String,
+)
+
+class OperationConflict : RuntimeException()
+
+private const val manualRetryLimit = 5
+private val deliveryStates = setOf(EditorialState.AUTO_APPROVED, EditorialState.APPROVED, EditorialState.PUBLISHED)
+
 data class MorningDeliveryStatus(
     val date: LocalDate,
     val newsReady: Boolean,
@@ -124,6 +142,7 @@ data class MorningDeliveryStatus(
     val pending: Int,
     val firstAcceptedAt: OffsetDateTime?,
     val latestAttemptAt: OffsetDateTime?,
+    val retryableFailed: Long = 0,
 )
 
 data class WelcomePreviewStatus(
@@ -139,6 +158,8 @@ private data class DeliveryOutcome(
     val failed: Boolean = false,
     val failureReason: String? = null,
 )
+
+private data class ProviderResponse(val result: PushResult, val expired: Boolean = false, val skipped: Boolean = false)
 
 internal data class WelcomePreviewTargets(
     val operator: PushSubscription?,
@@ -238,6 +259,7 @@ class WebPushService(
     private val finalizationTime = parseFinalizationTime(finalizationTimeValue)
     private val deliveryConcurrency = deliveryConcurrencyValue.coerceIn(4, 32)
     private val deliveryExecutor = Executors.newFixedThreadPool(deliveryConcurrency)
+    private val deliveryZone = ZoneId.of("Asia/Seoul")
 
     @PreDestroy
     fun shutdownDeliveryExecutor() {
@@ -260,7 +282,13 @@ class WebPushService(
 
     @Transactional(readOnly = true)
     fun subscriptionStatus(ownerId: String, endpoint: String): PushSubscription? =
-        repository.findByEndpointHash(endpointHash(endpoint))?.takeIf { it.ownerId == ownerId }
+        repository.findByEndpointHash(endpointHash(endpoint))?.takeIf {
+            it.ownerId == ownerId && (!it.active || canSendTo(it))
+        }
+
+    private fun canSendTo(subscription: PushSubscription) = repository.canSendToRegistration(
+        requireNotNull(subscription.id), subscription.ownerId, subscription.updatedAt,
+    )
 
     @Transactional
     fun subscribe(ownerId: String, registration: PushRegistration): PushSubscription {
@@ -269,6 +297,7 @@ class WebPushService(
         require(registration.deliveryHour in 0..23 && registration.deliveryMinute in 0..59) { "발송 시간이 올바르지 않습니다." }
         try { ZoneId.of(registration.timezone) } catch (_: ZoneRulesException) { throw IllegalArgumentException("시간대가 올바르지 않습니다.") }
 
+        val preference = preferenceRepository.findForUpdateByOwnerId(ownerId)
         val hash = endpointHash(registration.endpoint)
         val subscription = repository.findByEndpointHash(hash) ?: PushSubscription(
             ownerId = ownerId,
@@ -289,15 +318,14 @@ class WebPushService(
         subscription.weekdays = allDeliveryWeekdaysValue
         subscription.userAgent = registration.userAgent?.take(500)
         subscription.active = true
-        subscription.updatedAt = OffsetDateTime.now()
+        // Keep registrations distinct even on a clock coarser than the DB's microseconds.
+        subscription.updatedAt = maxOf(OffsetDateTime.now(), subscription.updatedAt.plusNanos(1_000))
         subscription.lastError = null
         val saved = repository.saveAndFlush(subscription)
         // Only a successful registration can enable delivery on this endpoint.
-        preferenceRepository.findByOwnerId(ownerId)?.let {
-            if (!it.consent) {
-                it.consent = true
-                it.updatedAt = OffsetDateTime.now()
-            }
+        if (preference != null && !preference.consent) {
+            preference.consent = true
+            preference.updatedAt = OffsetDateTime.now()
         }
         metricsService.recordIfChanged("SUBSCRIPTION_REGISTERED")
         return saved
@@ -305,20 +333,18 @@ class WebPushService(
 
     @Transactional
     fun unsubscribe(ownerId: String, endpoint: String) {
+        val preference = preferenceRepository.findForUpdateByOwnerId(ownerId)
         repository.findByEndpointHash(endpointHash(endpoint))?.takeIf { it.ownerId == ownerId }?.let {
             repository.delete(it)
             repository.flush()
-            if (repository.findAllByOwnerId(ownerId).none { other -> other.active }) {
-                preferenceRepository.findByOwnerId(ownerId)?.let { preference ->
-                    preference.consent = false
-                    preference.updatedAt = OffsetDateTime.now()
-                }
+            if (preference != null && !repository.existsByOwnerIdAndActiveTrue(ownerId)) {
+                preference.consent = false
+                preference.updatedAt = OffsetDateTime.now()
             }
             metricsService.recordIfChanged("SUBSCRIPTION_UNSUBSCRIBED")
         }
     }
 
-    @Transactional
     fun sendTest(ownerId: String, endpoint: String): PushResult {
         requireConfigured()
         val subscription = repository.findByEndpointHash(endpointHash(endpoint))
@@ -331,7 +357,7 @@ class WebPushService(
             body = preview.body,
             test = true,
             briefingDate = preview.briefingDate,
-        )
+        ).result
     }
 
     @Scheduled(cron = "0 * * * * MON-FRI", zone = "Asia/Seoul")
@@ -377,18 +403,34 @@ class WebPushService(
             ids.size, accepted, failed, ids.size - accepted - failed,
             attempts.values.mapNotNull(PushDeliveryAttempt::deliveredAt).minOrNull(),
             attempts.values.mapNotNull(PushDeliveryAttempt::lastAttemptAt).maxOrNull(),
+            if (newsReady && edition?.id != null && failed > 0) deliveryAttemptRepository.countRetryable(
+                requireNotNull(edition.id), DeliveryState.FAILED, manualRetryLimit, date.atStartOfDay(zone).toOffsetDateTime(),
+            ) else 0,
         )
     }
 
     @Synchronized
-    fun deliverDueBriefings(): PushDeliverySummary {
+    fun deliverDueBriefings(confirmation: ScheduledDispatchConfirmation? = null): PushDeliverySummary {
+        val today = LocalDate.now(deliveryZone)
+        // The scheduled job can prepare a delay notice. A console action must
+        // never create an edition or silently switch to a different audience.
+        val confirmed = confirmation?.let {
+            if (it.expectedBriefingDate != today) throw OperationConflict()
+            val current = briefingService.reviewedForDispatch(it.expectedRevision)
+            if (current.id != it.expectedEditionId || current.briefingDate != today ||
+                !current.productionReady || current.stories.isEmpty()) throw OperationConflict()
+            if (it.expectedStoryIds.size != current.stories.size ||
+                it.expectedStoryIds.sorted() != current.stories.map { story -> story.id }.sorted()) throw OperationConflict()
+            val active = repository.findAllByActiveTrue()
+            if (active.size != it.expectedActiveSubscriptions) throw OperationConflict()
+            current to active
+        }
         if (!isConfigured()) return PushDeliverySummary("PUSH_DISABLED", 0, 0, 0, 0, "웹 푸시가 설정되지 않았습니다.")
-        val today = LocalDate.now(ZoneId.of("Asia/Seoul"))
         if (!isBriefingWeekday(today)) {
             return PushDeliverySummary("WEEKEND_SKIPPED", repository.countByActiveTrue().toInt(), 0, 0, 0, "주말에는 정기 브리핑을 발송하지 않습니다.")
         }
         val currentTime = OffsetDateTime.now(ZoneId.of("Asia/Seoul")).toLocalTime()
-        var briefing = runCatching { briefingService.latest() }.getOrNull()
+        var briefing = confirmed?.first ?: runCatching { briefingService.latest() }.getOrNull()
         if (deliveryFallbackIsRequired(briefing?.briefingDate, today, currentTime)) {
             runCatching {
                 newsBriefingGenerator.persistUnavailableEdition(
@@ -424,33 +466,18 @@ class WebPushService(
             logger.error("Final morning briefing pass missed the cutoff; sending the latest completed edition on time")
         }
         val targetTime = today.atTime(fixedDeliveryTime).atZone(ZoneId.of("Asia/Seoul")).toOffsetDateTime()
-        val subscriptions = repository.findAllByActiveTrue().filter { !it.createdAt.isAfter(targetTime) }
+        val subscriptions = (confirmed?.second ?: repository.findAllByActiveTrue()).filter { !it.createdAt.isAfter(targetTime) }
         val attemptsBySubscription = deliveryAttemptRepository.findAllByEditionId(briefing.id).associateBy { it.subscriptionId }
         val (title, body) = briefing.notification()
         val outcomes = fanOut(subscriptions) delivery@{ subscription ->
-            val zone = runCatching { ZoneId.of(subscription.timezone) }.getOrDefault(ZoneId.of("Asia/Seoul"))
-            val now = OffsetDateTime.now(zone)
+            val now = OffsetDateTime.now(deliveryZone)
             val subscriptionId = requireNotNull(subscription.id)
             val attempt = attemptsBySubscription[subscriptionId]
                 ?: PushDeliveryAttempt(editionId = briefing.id, subscriptionId = subscriptionId)
-            val alreadySentToday = deliveryAlreadyCompleted(attempt.state, subscription.lastSentAt, now.toLocalDate(), zone)
+            val alreadySentToday = deliveryAlreadyCompleted(attempt.state, subscription.lastSentAt, today, deliveryZone)
             val retryable = attempt.state in setOf(DeliveryState.PENDING, DeliveryState.FAILED) && attempt.attempts < 3
             if (!deliveryIsDue(now.toLocalTime(), fixedDeliveryTime) || alreadySentToday || !retryable) return@delivery DeliveryOutcome()
-            attempt.attempts += 1
-            attempt.lastAttemptAt = OffsetDateTime.now()
-            val result = send(subscription, title, body, false, briefing.briefingDate)
-            val outcome = if (result.delivered) {
-                attempt.state = DeliveryState.DELIVERED
-                attempt.deliveredAt = OffsetDateTime.now()
-                attempt.error = null
-                DeliveryOutcome(due = true, delivered = true)
-            } else {
-                attempt.state = if (subscription.active) DeliveryState.FAILED else DeliveryState.EXPIRED
-                attempt.error = subscription.lastError?.take(600) ?: result.message.take(600)
-                DeliveryOutcome(due = true, failed = true, failureReason = failureReason(subscription, result))
-            }
-            deliveryAttemptRepository.save(attempt)
-            outcome
+            deliverTo(subscription, attempt, title, body, briefing)
         }
         val due = outcomes.count { it.due }
         val delivered = outcomes.count { it.delivered }
@@ -479,7 +506,7 @@ class WebPushService(
             "전체 발송 기준일이 오늘과 다릅니다. 예상 $expectedBriefingDate, 오늘 $today"
         }
         val briefing = briefingService.latest()
-        require(briefing.briefingDate == expectedBriefingDate && briefing.productionReady) {
+        require(briefing.briefingDate == expectedBriefingDate && briefing.productionReady && briefing.stories.isNotEmpty()) {
             "오늘의 재생성 브리핑이 발송 가능한 상태가 아닙니다"
         }
         val subscriptions = repository.findAllByActiveTrue()
@@ -502,21 +529,7 @@ class WebPushService(
             val subscriptionId = requireNotNull(subscription.id)
             val attempt = attemptsBySubscription[subscriptionId]
                 ?: PushDeliveryAttempt(editionId = briefing.id, subscriptionId = subscriptionId)
-            attempt.attempts += 1
-            attempt.lastAttemptAt = OffsetDateTime.now()
-            val result = send(subscription, title, body, false, briefing.briefingDate)
-            val outcome = if (result.delivered) {
-                attempt.state = DeliveryState.DELIVERED
-                attempt.deliveredAt = OffsetDateTime.now()
-                attempt.error = null
-                DeliveryOutcome(due = true, delivered = true)
-            } else {
-                attempt.state = if (subscription.active) DeliveryState.FAILED else DeliveryState.EXPIRED
-                attempt.error = subscription.lastError?.take(600) ?: result.message.take(600)
-                DeliveryOutcome(due = true, failed = true, failureReason = failureReason(subscription, result))
-            }
-            deliveryAttemptRepository.save(attempt)
-            outcome
+            deliverTo(subscription, attempt, title, body, briefing)
         }
         val delivered = outcomes.count { it.delivered }
         val failed = outcomes.count { it.failed }
@@ -546,7 +559,7 @@ class WebPushService(
             "누락 발송 복구 기준일이 오늘과 다릅니다. 예상 $expectedBriefingDate, 오늘 $today"
         }
         val briefing = briefingService.latest()
-        require(briefing.briefingDate == today && briefing.productionReady) {
+        require(briefing.briefingDate == today && briefing.productionReady && briefing.stories.isNotEmpty()) {
             "오늘의 브리핑이 아직 복구 발송 가능한 상태가 아닙니다"
         }
         val subscriptions = repository.findAllByActiveTrue()
@@ -579,11 +592,10 @@ class WebPushService(
         val (title, body) = briefing.notification()
         val attemptsBySubscription = deliveryAttemptRepository.findAllByEditionId(briefing.id).associateBy { it.subscriptionId }
         val outcomes = fanOut(subscriptions) delivery@{ subscription ->
-            val zone = runCatching { ZoneId.of(subscription.timezone) }.getOrDefault(ZoneId.of("Asia/Seoul"))
             val subscriptionId = requireNotNull(subscription.id)
             val attempt = attemptsBySubscription[subscriptionId]
                 ?: PushDeliveryAttempt(editionId = briefing.id, subscriptionId = subscriptionId)
-            if (deliveryAlreadyCompleted(attempt.state, subscription.lastSentAt, today, zone)) return@delivery DeliveryOutcome()
+            if (deliveryAlreadyCompleted(attempt.state, subscription.lastSentAt, today, deliveryZone)) return@delivery DeliveryOutcome()
             if (attempt.attempts >= 5) {
                 return@delivery DeliveryOutcome(
                     due = true,
@@ -591,21 +603,7 @@ class WebPushService(
                     failureReason = "${classifyDeviceClient(subscription.userAgent).deviceType}: 복구 재시도 한도 초과",
                 )
             }
-            attempt.attempts += 1
-            attempt.lastAttemptAt = OffsetDateTime.now()
-            val result = send(subscription, title, body, false, briefing.briefingDate)
-            val outcome = if (result.delivered) {
-                attempt.state = DeliveryState.DELIVERED
-                attempt.deliveredAt = OffsetDateTime.now()
-                attempt.error = null
-                DeliveryOutcome(due = true, delivered = true)
-            } else {
-                attempt.state = if (subscription.active) DeliveryState.FAILED else DeliveryState.EXPIRED
-                attempt.error = subscription.lastError?.take(600) ?: result.message.take(600)
-                DeliveryOutcome(due = true, failed = true, failureReason = failureReason(subscription, result))
-            }
-            deliveryAttemptRepository.save(attempt)
-            outcome
+            deliverTo(subscription, attempt, title, body, briefing)
         }
         val due = outcomes.count { it.due }
         val delivered = outcomes.count { it.delivered }
@@ -673,43 +671,33 @@ class WebPushService(
         )
     }
 
-    @Transactional
     @Synchronized
-    fun retryFailedDeliveries(editionId: Long): PushDeliverySummary {
+    fun retryFailedDeliveries(editionId: Long, expectedRevision: String? = null): PushDeliverySummary {
         requireConfigured()
-        val briefing = briefingService.latest()
-        require(briefing.id == editionId) { "최신 브리핑의 실패 발송만 재시도할 수 있습니다" }
+        val briefing = expectedRevision?.let(briefingService::reviewedForDispatch) ?: briefingService.latest()
+        val today = LocalDate.now(deliveryZone)
+        require(briefing.id == editionId && briefing.briefingDate == today && briefing.productionReady && briefing.stories.isNotEmpty()) {
+            "오늘 공개된 브리핑의 실패 발송만 재시도할 수 있습니다"
+        }
+        val preview = briefing.notification()
         val attempts = deliveryAttemptRepository.findAllByEditionIdAndState(editionId, DeliveryState.FAILED)
-        var delivered = 0
-        var failed = 0
-        val failureReasons = mutableListOf<String>()
-        attempts.forEach { attempt ->
-            val subscription = repository.findById(attempt.subscriptionId).orElse(null)
-            if (subscription == null || !subscription.active || attempt.attempts >= 5) return@forEach
-            attempt.attempts += 1
-            attempt.lastAttemptAt = OffsetDateTime.now()
-            val preview = briefing.notification()
-            val result = send(subscription, "[재전송] ${preview.title}", preview.body, false, briefing.briefingDate)
-            if (result.delivered) {
-                delivered += 1; attempt.state = DeliveryState.DELIVERED; attempt.deliveredAt = OffsetDateTime.now(); attempt.error = null
-            } else {
-                failed += 1; attempt.error = subscription.lastError ?: result.message
-                failureReasons += failureReason(subscription, result)
-            }
-            deliveryAttemptRepository.save(attempt)
+        val outcomes = attempts.mapNotNull { attempt ->
+            val subscription = repository.findById(attempt.subscriptionId).orElse(null) ?: return@mapNotNull null
+            if (!subscription.active || attempt.attempts >= manualRetryLimit ||
+                deliveryAlreadyCompleted(attempt.state, subscription.lastSentAt, today, deliveryZone)) return@mapNotNull null
+            deliverTo(subscription, attempt, "[재전송] ${preview.title}", preview.body, briefing)
         }
         return PushDeliverySummary(
             "RETRY_COMPLETED",
             repository.countByActiveTrue().toInt(),
-            attempts.size,
-            delivered,
-            failed,
-            "실패한 발송만 안전하게 재시도했습니다.",
-            failureReasons,
+            outcomes.count { it.due },
+            outcomes.count { it.delivered },
+            outcomes.count { it.failed },
+            if (outcomes.isEmpty()) "다시 보낼 실패 건이 없습니다." else "오늘 아직 받지 못한 기기만 재시도했습니다.",
+            outcomes.mapNotNull { it.failureReason }.take(MAX_FAILURE_REASONS),
         )
     }
 
-    @Transactional
     fun sendOperatorTestToActive(expectedActiveSubscriptions: Int): PushDeliverySummary {
         requireConfigured()
         val subscriptions = repository.findAllByActiveTrue()
@@ -720,12 +708,12 @@ class WebPushService(
         var failed = 0
         val failureReasons = mutableListOf<String>()
         subscriptions.forEach { subscription ->
-            val result = send(
+            val result = sendWithRetry(
                 subscription,
                 title = "[운영자 테스트] 아침결 신뢰 브리핑",
                 body = "한 줄 결론·확인된 핵심·근거 출처가 연결된 새 뉴스 카드를 확인해 보세요.",
                 test = true,
-            )
+            ).result
             if (result.delivered) delivered += 1 else {
                 failed += 1
                 failureReasons += failureReason(subscription, result)
@@ -742,7 +730,6 @@ class WebPushService(
         )
     }
 
-    @Transactional
     @Synchronized
     fun sendWelcomePreview(expectedNewSubscriptions: Int, expectedTotalSubscriptions: Int): PushDeliverySummary {
         requireConfigured()
@@ -762,11 +749,9 @@ class WebPushService(
         var failed = 0
         val failureReasons = mutableListOf<String>()
         targets.all.forEach { subscription ->
-            val result = send(subscription, title, body, true)
+            val result = sendWithRetry(subscription, title, body, test = true, welcomePreview = true).result
             if (result.delivered) {
                 delivered += 1
-                subscription.onboardingPreviewSentAt = OffsetDateTime.now()
-                repository.save(subscription)
             } else {
                 failed += 1
                 failureReasons += failureReason(subscription, result)
@@ -784,8 +769,40 @@ class WebPushService(
         )
     }
 
-    private fun send(subscription: PushSubscription, title: String, body: String, test: Boolean, briefingDate: LocalDate? = null): PushResult =
-        sendWithRetry(subscription, title, body, test, briefingDate)
+    private fun deliverTo(
+        subscription: PushSubscription,
+        attempt: PushDeliveryAttempt,
+        title: String,
+        body: String,
+        briefing: BriefingResponse,
+    ): DeliveryOutcome {
+        val response = sendWithRetry(subscription, title, body, false, briefing.briefingDate, edition = briefing)
+        if (response.skipped) return DeliveryOutcome()
+        val (result, expired) = response
+        attempt.attempts += 1
+        attempt.lastAttemptAt = OffsetDateTime.now()
+        val outcome = if (result.delivered) {
+            attempt.state = DeliveryState.DELIVERED
+            attempt.deliveredAt = OffsetDateTime.now()
+            attempt.error = null
+            DeliveryOutcome(due = true, delivered = true)
+        } else {
+            attempt.state = if (expired) DeliveryState.EXPIRED else DeliveryState.FAILED
+            attempt.error = (result.diagnostic ?: result.message).take(600)
+            DeliveryOutcome(due = true, failed = true, failureReason = failureReason(subscription, result))
+        }
+        deliveryAttemptRepository.save(attempt)
+        return outcome
+    }
+
+    private fun stillDispatchable(issue: BriefingResponse): Boolean {
+        if (issue.briefingDate != LocalDate.now(deliveryZone) || issue.stories.isEmpty()) return false
+        val lead = issue.notificationLead()
+        if (lead != null && !briefingService.supportsNotification(lead)) return false
+        return briefingEditionRepository.countDispatchableStories(
+            issue.id, issue.briefingDate, deliveryStates, lead?.id ?: 0, lead?.title.orEmpty(),
+        ) == issue.stories.size.toLong()
+    }
 
     private fun sendWithRetry(
         subscription: PushSubscription,
@@ -793,18 +810,48 @@ class WebPushService(
         body: String,
         test: Boolean,
         briefingDate: LocalDate? = null,
-        maxAttempts: Int = 3,
-    ): PushResult {
-        var attempt = 1
-        var result = sendOnce(subscription, title, body, test, briefingDate)
-        while (!result.delivered && result.retryable && subscription.active && attempt < maxAttempts) {
-            // Provider/network hiccups are common during a fan-out. A bounded, short
-            // retry prevents a single transient failure from looking like a missed briefing.
-            Thread.sleep(250L * attempt)
-            attempt += 1
-            result = sendOnce(subscription, title, body, test, briefingDate)
+        welcomePreview: Boolean = false,
+        edition: BriefingResponse? = null,
+    ): ProviderResponse {
+        val id = requireNotNull(subscription.id)
+        for (attempt in 1..3) {
+            // A fan-out can wait in the executor or in retry backoff. Check the
+            // current registration again before each outgoing request.
+            if (!canSendTo(subscription)) {
+                return ProviderResponse(PushResult(false, "기기 등록 상태가 변경되어 발송을 중단했습니다."), expired = true)
+            }
+            if (edition != null && !stillDispatchable(edition)) {
+                return ProviderResponse(PushResult(false, "발행 상태가 바뀌어 발송을 중단했습니다."), skipped = attempt == 1)
+            }
+            val response = sendOnce(subscription, title, body, test, briefingDate)
+            val result = response.result
+            if (result.retryable && attempt < 3) {
+                Thread.sleep(250L * attempt)
+                continue
+            }
+
+            // A provider acknowledgement and local recording are different
+            // outcomes. A write failure must never cause another provider call.
+            val now = OffsetDateTime.now()
+            try {
+                val changed = repository.recordProviderResult(
+                    id, subscription.ownerId, subscription.updatedAt,
+                    sentAt = now.takeIf { result.delivered && !test },
+                    welcomeAt = now.takeIf { result.delivered && welcomePreview },
+                    error = if (result.delivered) null else (result.diagnostic ?: result.message).take(600),
+                    active = !response.expired,
+                    updatedAt = if (response.expired) now else subscription.updatedAt,
+                )
+                if (changed > 0 && response.expired) metricsService.recordIfChanged("PUSH_ENDPOINT_EXPIRED")
+            } catch (failure: Exception) {
+                logger.error("Push outcome recording failed: accepted={}, cause={}", result.delivered, failure.javaClass.simpleName)
+                if (result.delivered) {
+                    return ProviderResponse(result.copy(diagnostic = "제공자 수락 후 기기 발송 기록 저장 실패"))
+                }
+            }
+            return response
         }
-        return result
+        error("알림 발송 시도 횟수가 올바르지 않습니다.")
     }
 
     private fun failureReason(subscription: PushSubscription, result: PushResult): String {
@@ -813,7 +860,9 @@ class WebPushService(
         return "${client.deviceType}/${client.browser}: ${detail.take(240)}"
     }
 
-    private fun sendOnce(subscription: PushSubscription, title: String, body: String, test: Boolean, briefingDate: LocalDate?): PushResult = try {
+    private fun sendOnce(
+        subscription: PushSubscription, title: String, body: String, test: Boolean, briefingDate: LocalDate?,
+    ): ProviderResponse = try {
         val payload = mapper.writeValueAsString(mapOf(
             "title" to title,
             "body" to body,
@@ -828,58 +877,34 @@ class WebPushService(
             .send(notification, WEB_PUSH_CONTENT_ENCODING)
         val status = response.statusLine.statusCode
         if (status in 200..299) {
-            // An operator test proves the device connection only. It must not consume
-            // the subscriber's once-per-day production delivery slot.
-            if (!test) subscription.lastSentAt = OffsetDateTime.now()
-            subscription.lastError = null
-            repository.save(subscription)
-            PushResult(true, "푸시 알림을 발송했습니다.")
+            ProviderResponse(PushResult(true, "푸시 알림을 발송했습니다."))
         } else {
-            // 400/404/410 mean an invalid or expired endpoint. 401/403 mean the
-            // endpoint was created with older VAPID credentials. All require the
-            // browser to register a fresh subscription; repeating cannot recover.
-            val endpointExpired = subscription.active && pushEndpointIsInvalid(status)
-            if (endpointExpired) {
-                subscription.active = false
-                subscription.updatedAt = OffsetDateTime.now()
-            }
             val providerDiagnostic = safeProviderDiagnostic(
                 status,
                 runCatching { response.entity?.let { EntityUtils.toString(it, UTF_8) } }.getOrNull(),
             )
             logger.warn("Web push provider rejected request: {}", providerDiagnostic)
-            subscription.lastError = "Push provider returned $providerDiagnostic"
-            repository.saveAndFlush(subscription)
-            if (endpointExpired) metricsService.recordIfChanged("PUSH_ENDPOINT_EXPIRED")
-            PushResult(
-                delivered = false,
-                message = "푸시 제공자가 발송을 거절했습니다. (HTTP $status)",
-                diagnostic = providerDiagnostic,
-                retryable = pushStatusIsRetryable(status),
+            ProviderResponse(
+                PushResult(
+                    delivered = false,
+                    message = "푸시 제공자가 발송을 거절했습니다. (HTTP $status)",
+                    diagnostic = providerDiagnostic,
+                    retryable = pushStatusIsRetryable(status),
+                ),
+                expired = pushEndpointIsInvalid(status),
             )
         }
     } catch (exception: Exception) {
-        logger.warn("Web push delivery failed: {}", exception.message)
-        subscription.lastError = safeExceptionDiagnostic(exception)
-        repository.save(subscription)
-        PushResult(
-            delivered = false,
-            message = "푸시 발송 중 오류가 발생했습니다.",
-            diagnostic = subscription.lastError,
-            retryable = true,
-        )
+        val diagnostic = safeExceptionDiagnostic(exception)
+        logger.warn("Web push delivery failed: {}", diagnostic)
+        ProviderResponse(PushResult(false, "푸시 발송 중 오류가 발생했습니다.", diagnostic, retryable = true))
     }
 
     private fun safeProviderDiagnostic(status: Int, responseBody: String?): String =
         providerResponseDiagnostic(status, responseBody)
 
-    private fun safeExceptionDiagnostic(exception: Exception): String {
-        val detail = exception.message.orEmpty()
-            .replace(Regex("https?://\\S+"), "<redacted-url>")
-            .replace(Regex("[\\r\\n\\t]+"), " ")
-            .trim()
-        return "${exception::class.simpleName ?: "Exception"}${if (detail.isBlank()) "" else ": $detail"}".take(600)
-    }
+    private fun safeExceptionDiagnostic(exception: Exception): String =
+        exception.javaClass.simpleName.take(120).ifBlank { "Exception" }
 
     private fun isConfigured() = enabled && privateKey.isNotBlank() && vapidKey != null
     private fun requireConfigured() = check(isConfigured()) { "웹푸시가 아직 설정되지 않았습니다." }
@@ -894,9 +919,14 @@ class WebPushService(
 
 internal val WEB_PUSH_CONTENT_ENCODING: Encoding = Encoding.AES128GCM
 
+private val pushCredentialField = Regex(
+    """(?i)\b(?:authorization|cookie|p256dh|auth|token|api[-_]?key|private[-_]?key)\b["']?\s*[:=]|\bbearer\s+\S+""",
+)
+
 internal fun providerResponseDiagnostic(status: Int, responseBody: String?): String {
+    if (pushCredentialField.containsMatchIn(responseBody.orEmpty())) return "HTTP $status"
     val detail = responseBody.orEmpty()
-        .replace(Regex("https?://\\S+"), "<redacted-url>")
+        .replace(Regex("(?i)https?://\\S+"), "<redacted-url>")
         .replace(Regex("[\\r\\n\\t]+"), " ")
         .replace(Regex("\\s{2,}"), " ")
         .trim()

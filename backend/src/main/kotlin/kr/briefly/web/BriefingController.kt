@@ -8,6 +8,7 @@ import kr.briefly.service.ArchiveEditionResponse
 import kr.briefly.service.BriefingResponse
 import kr.briefly.service.StorySearchResponse
 import kr.briefly.service.BriefingService
+import kr.briefly.service.OperationConflict
 import org.springframework.format.annotation.DateTimeFormat
 import org.springframework.http.HttpStatus
 import org.springframework.web.bind.MethodArgumentNotValidException
@@ -64,6 +65,10 @@ class BriefingController(private val briefingService: BriefingService, private v
 
 @RestControllerAdvice
 class ApiExceptionHandler {
+    @ExceptionHandler(OperationConflict::class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    fun operationConflict() = mapOf("message" to "조회 후 상태가 달라졌습니다. 현재 내용을 다시 확인해 주세요.")
+
     // Do not include rejected form values in the response or the default resolver warning.
     @ExceptionHandler(IllegalArgumentException::class, MethodArgumentNotValidException::class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)

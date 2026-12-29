@@ -14,7 +14,9 @@ private fun NewsStory.hasLegacyFigureWarning() = uncertainty.orEmpty().contains(
 
 private fun NewsStory.holdHeadline() =
     verificationStatus in setOf(VerificationStatus.CONFLICTING, VerificationStatus.SINGLE_SOURCE) ||
-        (hasLegacyFigureWarning() && title.any(Char::isDigit))
+        (hasLegacyFigureWarning() && title.any(Char::isDigit)) ||
+        (verificationStatus == VerificationStatus.DEVELOPING && uncertainty.orEmpty().endsWith(FIGURE_DETAIL_SUFFIX) &&
+            (needsHeadlineContext(title) || title.endsWith(" 확인 중")))
 
 internal fun NewsStory.usesClaimHeadline() = verificationStatus == VerificationStatus.DEVELOPING && holdHeadline()
 
@@ -43,14 +45,30 @@ private fun NewsStory.citedIndexes(claim: NewsClaim): List<Int> {
 internal fun NewsStory.directSources(claim: NewsClaim, available: List<SourceResponse>): List<SourceResponse> =
     citedIndexes(claim).mapNotNull(available::getOrNull)
 
+// A topic label remains provisional even when an older import no longer
+// carries the draft's warning. The other sentences may still be well sourced.
 internal fun NewsStory.isCoreCandidate(): Boolean =
-    !holdHeadline() && claims.any { citedIndexes(it).size >= 2 }
+    !holdHeadline() && !title.trimEnd().endsWith(" 확인 중") && claims.any { citedIndexes(it).size >= 2 }
+
+internal fun NewsStory.supportsNotification(lead: StoryResponse): Boolean {
+    if (title != lead.title || verificationStatus != lead.verificationStatus || !isCoreCandidate()) return false
+    if (claims.size != lead.claims.size) return false
+    return claims.indices.all { index ->
+        val claim = claims[index]
+        val expected = lead.claims[index]
+        claim.statement == expected.statement &&
+            citedIndexes(claim).map { sources[it].url } == expected.sources.map { it.url }
+    }
+}
 
 internal fun NewsStory.readerPreview(): String? {
     val line = oneLineSummary?.takeIf(String::isNotBlank)
     // A legacy numerical lead must not bring an omitted headline back via a list preview.
     if (holdHeadline() || (hasLegacyFigureWarning() && line.orEmpty().any(Char::isDigit))) {
-        return claims.firstOrNull { it.statement != publicTitle() && citedIndexes(it).size >= 2 }?.statement.orEmpty()
+        val heading = publicTitle()
+        return claims.firstOrNull {
+            it.statement != heading && !needsHeadlineContext(it.statement) && citedIndexes(it).size >= 2
+        }?.statement.orEmpty()
     }
     return line
 }
@@ -62,7 +80,32 @@ private val headlineQualifiers = setOf(
 )
 private val durationValue = Regex("""\d+\s*(?:시간|분간|일간|주간)""")
 private val caseCount = Regex("""\d+\s*건""")
-private val indirectStart = Regex("""^(?:양측|그들|이에|그는|이는|이들은|당시|해당|이후|이번에도)""")
+private val indirectStart = Regex(
+    """^(?:(?:양측|그들|이에|그는|이는|이들은|당시|해당|이후|이번에도|이 가운데|이 중|이 같은|이 조치|양 정상|두 정상)""" +
+        """(?:은|는|이|가|을|를|의|도|만|과|와|에|에서|으로|로|부터|까지|에는|에도|으로는|로는)?|""" +
+        """이번 (?:연장|인하|인상|결정|조정|조치|합의|발표|회담|개편|변경|수사|조사|논의|지원|대책|회의)[은는이가로을를의도])""" +
+        """(?=$|[\s,.:…·])""",
+)
+
+internal fun needsHeadlineContext(text: String) = indirectStart.containsMatchIn(text.trimStart())
+
+// Last resort for a draft whose only corroborated sentence starts with
+// a pronoun. Extract just a named subject, never the unverified predicate,
+// figure, venue, or date. Abstain unless both sentences refer to it.
+private val periodTopic = Regex("""^[가-힣A-Za-z·]+[이가은는] ([가-힣A-Za-z· ]{4,40})[을를] (?:\d{4}년 ?)?\d{1,2}월(?: ?\d{1,2}일)?까지 연장""")
+private val meetingTopic = Regex("""^([가-힣]{2,8}) 정상[이은] .{0,100}회담[을이]""")
+
+internal fun reviewTopic(first: String, context: String): String? {
+    if (context.startsWith("이번 연장")) {
+        val objectName = periodTopic.find(first)?.groupValues?.get(1) ?: return null
+        return "$objectName, 연장 기한 확인 중"
+    }
+    if (context.startsWith("양 정상") && "회담" in context) {
+        val name = meetingTopic.find(first)?.groupValues?.get(1) ?: return null
+        if (name !in setOf("양국", "양측", "해당", "이들")) return "$name 정상회담, 일정 확인 중"
+    }
+    return null
+}
 
 // A number in an old headline cannot be assumed safe. Reuse topic terms only
 // when they occur together in a single claim linked to independent reports.
@@ -90,12 +133,18 @@ private fun NewsStory.legacyTopicTitle(current: List<NewsClaim>): String? {
 internal fun NewsStory.publicTitle(current: List<NewsClaim> = claims): String {
     if (!holdHeadline()) return title
     if (verificationStatus == VerificationStatus.DEVELOPING) {
-        legacyTopicTitle(current)?.let { return it }
+        if (hasLegacyFigureWarning()) legacyTopicTitle(current)?.let { return it }
         // Removing just the number from a sentence can materially change its meaning.
         current.firstOrNull {
             it.statement.length in 1..300 &&
-                !indirectStart.containsMatchIn(it.statement) && citedIndexes(it).size >= 2
+                !needsHeadlineContext(it.statement) && citedIndexes(it).size >= 2
         }?.let { return it.statement }
+        if (!hasLegacyFigureWarning()) {
+            val first = current.firstOrNull { it.displayOrder == 1 }?.statement
+            if (first != null) current.firstNotNullOfOrNull {
+                if (citedIndexes(it).size >= 2) reviewTopic(first, it.statement) else null
+            }?.let { return it }
+        }
     }
     return when (verificationStatus) {
         VerificationStatus.CONFLICTING -> "보도 내용이 엇갈리는 기사"
@@ -104,32 +153,10 @@ internal fun NewsStory.publicTitle(current: List<NewsClaim> = claims): String {
     }
 }
 
-// The stored checks refer to the draft. The reader may see a different headline
-// or lead after review, so quote the figures once and keep any editor's note.
-private const val checkedField = """(?:제목|첫 문장|본문 \d+번째 문장|요약|쉬운 설명|배경|영향|다음 확인 사항)\([^()]+\)"""
-private val draftChecks = Regex("""(?:^| )((?:$checkedField, )*$checkedField)$""")
-private val figureList = Regex(""" · (?!(?:약|최대|최소|미만|초과)(?: |$))""")
-
-private fun readerFigureNote(note: String): String {
-    if (!note.endsWith(FIGURE_DETAIL_SUFFIX)) return note
-    val original = note.removeSuffix(FIGURE_DETAIL_SUFFIX)
-    val checks = draftChecks.find(original) ?: return note
-    val labels = checks.groupValues[1].split(", ").flatMap { field ->
-        field.substringAfter('(').dropLast(1).split(figureList)
-    }.distinct().joinToString(", ") { label ->
-        val amount = label.substringBefore(" · ")
-        val condition = label.substringAfter(" · ", "")
-        when (condition) {
-            "" -> "‘$amount’"
-            "약", "최대", "최소" -> "‘$condition $amount’"
-            else -> "‘$amount $condition’"
-        }
-    }
-    val detail = "두 매체의 기사 제목과 요약만으로는 ${labels}의 값과 조건을 모두 확인하지 못했습니다."
-    return listOf(original.take(checks.range.first), detail).filter(String::isNotBlank).joinToString(" ")
-}
-
-internal fun NewsStory.readerUncertainty(current: List<NewsClaim> = claims): String? {
+internal fun NewsStory.readerUncertainty(
+    current: List<NewsClaim> = claims,
+    review: FigureReview? = figureReview(),
+): String? {
     val note = uncertainty.orEmpty().trim()
     if (hasLegacyFigureWarning()) {
         val candidates = sequenceOf(title, oneLineSummary, summary, backgroundContext, plainExplanation, whyItMatters, whatToWatch)
@@ -140,7 +167,7 @@ internal fun NewsStory.readerUncertainty(current: List<NewsClaim> = claims): Str
             "$subject 표현을 다시 대조해야 합니다. 당시 두 출처에서 값·단위·범위를 모두 확인하지 못했고, 어느 항목인지 개별 기록은 남아 있지 않습니다.",
         ).filter(String::isNotBlank).joinToString(" ")
     }
-    if (note.isNotBlank()) return readerFigureNote(note)
+    if (note.isNotBlank()) return review?.note ?: note
     return when (verificationStatus) {
         VerificationStatus.VERIFIED -> null
         VerificationStatus.CONFLICTING -> "출처별 설명이 달라 확정하기 어렵습니다. 각 보도의 원문을 비교해 주세요."

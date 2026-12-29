@@ -681,6 +681,8 @@ test("financial and political background requires a specific topic and, where ne
 
 test("email links to every headline including articles beyond 15 with the edition date pinned", () => {
   const mail = renderReceivedMail(edition(120), origin);
+  assert.equal(mail.html.match(/role="main"/g)?.length, 1);
+  assert.match(mail.html, /<div role="main">\s*<table role="presentation"/);
   assert.equal(mail.storyCount, 120);
   assert.equal(mail.compact, false);
   assert.equal([...mail.html.matchAll(/href="[^"]+#news-\d+"/g)].length, 120);
@@ -785,7 +787,7 @@ test("push keeps the supplied dated link and the fallback also opens the receive
   assert.equal(seen.notified[1].options.data.url, origin + "/briefing/delivery/");
 });
 
-test("notification click routes new and already received links without changing either date", async () => {
+test("notification clicks preserve other windows and only focus the exact article already open", async () => {
   const { handlers, seen, clients } = worker();
   const previous = `${origin}/briefing/?date=2026-11-05`;
   async function click(url) {
@@ -799,11 +801,21 @@ test("notification click routes new and already received links without changing 
   await click(previous);
   assert.deepEqual(seen.opened, [previous]);
   const actions = [];
-  clients.matchAll = async () => [{
-    url: origin, navigate: async url => { actions.push(url); }, focus: async () => { actions.push("focused"); },
-  }];
+  const tab = url => ({
+    url, navigate: async target => { actions.push("replaced " + target); }, focus: async () => { actions.push(url); },
+  });
+  const windows = [tab(origin + "/preferences/"), tab(previous), tab(delivery + "#news-200")];
+  clients.matchAll = async () => windows;
   await click(delivery);
-  assert.deepEqual(actions, [delivery, "focused"]);
+  assert.deepEqual(actions, []);
+  assert.deepEqual(seen.opened, [previous, delivery]);
+  windows.push(tab(delivery));
+  await click(delivery);
+  assert.deepEqual(actions, [delivery]);
+  assert.deepEqual(seen.opened, [previous, delivery]);
+  windows.at(-1).focus = async () => { throw new Error("Closed"); };
+  await click(delivery);
+  assert.deepEqual(seen.opened, [previous, delivery, delivery]);
 });
 
 test("offline navigation chooses the same surface for dated recipient and public links", async () => {

@@ -3,8 +3,10 @@ import type { Metadata } from "next";
 const site = process.env.NEXT_PUBLIC_SITE_URL ?? "https://morningnews.coders.kr";
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
+export const siteUrl = (route: string) => new URL(basePath + route, site).href;
+
 export const socialCard = {
-  url: new URL(basePath + "/og-morning.png", site).href,
+  url: siteUrl("/og-morning.png"),
   width: 1200,
   height: 630,
   alt: "아침결 · 아침에 읽는 주요 뉴스",
@@ -12,7 +14,7 @@ export const socialCard = {
 
 export function pageMetadata(title: string, description: string, route: string): Metadata {
   const fullTitle = title + " | 아침결";
-  const url = new URL(basePath + route, site).href;
+  const url = siteUrl(route);
   return {
     title: fullTitle,
     description,

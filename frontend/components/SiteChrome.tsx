@@ -18,7 +18,7 @@ export function SiteHeader({ context }: { context?: string }) {
   const settings = path?.includes("/preferences");
   return (
     <header className="site-header">
-      <Link className="site-brand" href="/" aria-label="아침결 홈">
+      <Link className="site-brand" href="/" prefetch={false} aria-label="아침결 홈">
         <i aria-hidden="true"><Mail size={18} strokeWidth={2.2}/></i>
         <strong>아침결</strong>
       </Link>

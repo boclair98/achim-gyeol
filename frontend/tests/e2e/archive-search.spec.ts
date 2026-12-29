@@ -16,6 +16,156 @@ const edition = {
 };
 const sixth = { id: 4559, briefingDate: edition.briefingDate, title: "이 대통령, 대미 현안 회의서 한미 정상회담 후속 대응 논의", category: "국제" };
 
+const savedDaysKey = "achim-gyeol-saved-editions";
+
+test("오프라인 목록은 오래된 다섯 제목보다 지금 열 수 있는 본문을 우선한다", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-30T08:01:00+09:00"));
+  await page.route("**/api/briefings/" + edition.briefingDate, route => route.fulfill({ json: {
+    id: 104, ...edition, productionReady: true, stories: [{ ...sixth, summary: "", sources: [] }],
+  } }));
+  await page.route("**/api/briefings", route => route.fulfill({ json: [edition], headers: { "X-Achim-Offline": "1" } }));
+  await page.goto("/briefing/?date=" + edition.briefingDate);
+  await expect(page.getByText(sixth.title).first()).toBeVisible();
+  await page.goto("/archive/");
+  await expect(page.getByRole("link", { name: sixth.title })).toBeVisible();
+  const notice = page.getByRole("status").filter({ hasText: "전체 검색" });
+  await expect(notice).toContainText("12월 30일 08:01 저장");
+  await expect(notice).toContainText("정정");
+  await expect(page.getByText(edition.headlines[0])).toHaveCount(0);
+});
+
+test("연결이 끊기면 기기에서 읽을 수 있는 제목만 검색하고 복구하면 같은 조건으로 다시 찾는다", async ({ page }) => {
+  const live = {
+    id: 104, ...edition, productionReady: true,
+    stories: [{ ...sixth, summary: "", sources: [], verificationStatus: "VERIFIED" }],
+  };
+  await page.addInitScript(value => {
+    localStorage.setItem("achim-gyeol-last-live-briefing", JSON.stringify(value));
+    localStorage.setItem("achim-gyeol-last-received-edition", JSON.stringify(value));
+  }, live);
+  let connected = false;
+  const lookups: string[] = [];
+  await page.route("**/api/briefings**", route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/briefings/search") {
+      lookups.push(url.searchParams.get("q") || "");
+      if (connected) return route.fulfill({ json: { items: [] } });
+      return route.fulfill({ status: 503 });
+    }
+    return route.abort();
+  });
+  await page.goto("/archive/");
+  const available = page.getByRole("link", { name: sixth.title });
+  await expect(page.getByRole("status")).toContainText("이 기기");
+  await expect(available).toHaveCount(1);
+  await expect(available).toHaveAttribute("href", /2026-12-25.*4559/);
+  await page.getByLabel("분야").selectOption({ label: "경제" });
+  await expect(page.getByRole("status")).toContainText("이 기기");
+  await expect(available).toHaveCount(0);
+  await page.getByLabel("분야").selectOption("");
+  const input = page.getByRole("searchbox");
+  await input.fill("한미정상 회담");
+  await expect(available).toBeVisible();
+  await expect(page.getByRole("status")).toContainText("전체");
+  connected = true;
+  await page.getByRole("button", { name: "다시 연결" }).click();
+  await expect(page.getByRole("status")).toContainText("조건에 맞는 기사가 없습니다");
+  await expect(available).toHaveCount(0);
+  await expect(input).toHaveValue("한미정상 회담");
+  expect(lookups.slice(-2)).toEqual(["한미정상 회담", "한미정상 회담"]);
+});
+
+test("지난 뉴스의 오프라인 목록은 최신 응답과 구분하고 철회 응답으로 교체한다", async ({ page }) => {
+  let online = false;
+  await page.route("**/api/briefings", route => online ? route.fulfill({ status: 410 }) :
+    route.fulfill({ json: [edition], headers: { "X-Achim-Offline": "1" } }));
+  await page.goto("/archive/");
+  const title = page.getByRole("link", { name: edition.headlines[0] });
+  await expect(title).toBeVisible();
+  await expect(page.getByRole("status")).toContainText("저장된 목록");
+  online = true;
+  await page.getByRole("button", { name: "다시 연결" }).click();
+  await expect(page.locator("#archive-results").getByRole("alert")).toContainText("지난 뉴스를 불러오지 못했어요");
+  await expect(title).toHaveCount(0);
+});
+
+test("archive tabs share bookmarks, preserve filters and recover focus when a saved day disappears", async ({ page, context }) => {
+  const second = await context.newPage();
+  await context.route("**/api/briefings**", route => route.fulfill({ json:
+    new URL(route.request().url()).pathname.endsWith("/search") ? { items: [sixth] } : [edition] }));
+  for (const tab of [page, second]) {
+    await tab.goto("/archive/");
+    await expect(tab.locator("[data-edition]")).toHaveCount(1);
+  }
+  await page.getByRole("button", { name: "12월 25일 저장", exact: true }).press("Space");
+  const saved = second.getByRole("button", { name: "저장함" });
+  await saved.press("Enter");
+  const date = second.getByRole("combobox", { name: "발행일" });
+  await expect(date).toBeVisible();
+  await date.selectOption(edition.briefingDate);
+  const query = second.getByRole("searchbox");
+  await query.fill("한미 정상회담");
+  await expect(second.locator("#archive-row-4559")).toBeVisible();
+  await second.getByRole("button", { name: "12월 25일 저장 해제" }).focus();
+  await page.getByRole("button", { name: "12월 25일 저장 해제" }).press("Enter");
+  await expect(saved).toBeFocused();
+  await expect(query).toHaveValue("한미 정상회담");
+  await expect(second.getByLabel("발행일", { exact: true })).toHaveValue("");
+  await expect(second.locator("#archive-row-4559")).toHaveCount(0);
+  await page.getByRole("button", { name: "12월 25일 저장", exact: true }).press("Space");
+  await expect(second.locator("#archive-row-4559")).toBeVisible();
+  await query.focus();
+  await page.evaluate(key => localStorage.removeItem(key), savedDaysKey);
+  await expect(second.locator("#archive-row-4559")).toHaveCount(0);
+  await expect(query).toBeFocused();
+});
+
+test("a suspended archive tab applies its own save and removal to the latest bookmarks", async ({ page }) => {
+  await page.route("**/api/briefings", route => route.fulfill({ json: [edition] }));
+  await page.goto("/archive/");
+  const bookmark = page.locator("[data-edition] button[aria-pressed]");
+  const toggleBeforeStorageEvent = (days: string[]) => bookmark.evaluate((button: HTMLButtonElement, { key, days }) => {
+    localStorage.setItem(key, JSON.stringify(days));
+    button.click();
+  }, { key: savedDaysKey, days });
+  const stored = () => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? "[]"), savedDaysKey);
+  await toggleBeforeStorageEvent(["2026-12-24"]);
+  await expect(bookmark).toHaveAttribute("aria-pressed", "true");
+  expect(await stored()).toEqual(["2026-12-25", "2026-12-24"]);
+  await toggleBeforeStorageEvent(["2026-12-25", "2026-12-23"]);
+  await expect(bookmark).toHaveAttribute("aria-pressed", "false");
+  expect(await stored()).toEqual(["2026-12-23"]);
+  // The requested state is already set by another tab. Do not toggle it off.
+  await toggleBeforeStorageEvent(["2026-12-25", "2026-12-23"]);
+  await expect(bookmark).toHaveAttribute("aria-pressed", "true");
+  expect(await stored()).toEqual(["2026-12-25", "2026-12-23"]);
+});
+
+test("a failed bookmark write recovers without losing other saved dates", async ({ page }) => {
+  await page.route("**/api/briefings", route => route.fulfill({ json: [edition] }));
+  await page.goto("/archive/");
+  const bookmark = page.locator("[data-edition] button[aria-pressed]");
+  await expect(bookmark).toBeVisible();
+  await page.evaluate(key => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (name !== key) return setItem.call(this, name, value);
+      Storage.prototype.setItem = setItem;
+      throw new DOMException("full", "QuotaExceededError");
+    };
+  }, savedDaysKey);
+  await bookmark.click();
+  const notice = page.locator(".archive-storage-notice");
+  await expect(notice).toContainText("이번 화면에만");
+  await expect(bookmark).toHaveAttribute("aria-pressed", "true");
+  await page.evaluate(key => localStorage.setItem(key, '["2026-12-24"]'), savedDaysKey);
+  await notice.getByRole("button", { name: "다시 저장" }).press("Enter");
+  await expect(notice).toBeHidden();
+  await expect(bookmark).toBeFocused();
+  expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? "[]"), savedDaysKey))
+    .toEqual(["2026-12-25", "2026-12-24"]);
+});
+
 test("saved search focuses the first visible addition, then the remaining saved result after removal", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("achim-gyeol-saved-editions", JSON.stringify(["2026-12-25", "2026-12-23"])));
   await page.route("**/api/briefings**", route => {

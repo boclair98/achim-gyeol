@@ -31,7 +31,7 @@ class ReaderExperienceServiceTest {
         val preferences = ReaderPreference("device")
         val expired = PushSubscription("device", "key1", "endpoint1", "key", "auth", active = false)
         val active = PushSubscription("device", "key2", "endpoint2", "key", "auth")
-        Mockito.`when`(preferenceRepository.findByOwnerId("device")).thenReturn(preferences)
+        Mockito.`when`(preferenceRepository.findForUpdateByOwnerId("device")).thenReturn(preferences)
         Mockito.`when`(preferenceRepository.save(preferences)).thenReturn(preferences)
         Mockito.`when`(pushRepository.findAllByOwnerId("device")).thenReturn(listOf(expired, active))
         service.savePreferences("device", setOf("금융"), "deep", true)

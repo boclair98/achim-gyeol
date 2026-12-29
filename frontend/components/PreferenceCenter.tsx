@@ -1,15 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Download, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
 import { defaultReaderPreferences, type ReaderPreferences } from "@/lib/experience";
 import { PushControls } from "@/components/PushControls";
 import { beginNotificationChange, finishNotificationChange, refreshNotifications } from "@/lib/notification-status";
 import styles from "./PreferenceCenter.module.css";
-import { deviceHeaders } from "@/lib/device";
+import { deviceHeaders, deviceKey, isCurrentDevice } from "@/lib/device";
 
 const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
 const categories = defaultReaderPreferences.categories;
+const initialPreferences = { ...defaultReaderPreferences, consent: false };
 const discoveryFeatures = [
   { key: "deep_briefing", title: "심화 브리핑·주간 리포트", description: "한 주의 흐름과 배경까지 이어서 보기" },
   { key: "custom_topics", title: "내가 고른 주제·키워드", description: "관심 키워드의 변화를 따로 모아 보기" },
@@ -29,7 +30,7 @@ function normalizePreferences(value: unknown): ReaderPreferences {
     deliveryTime: "07:30",
     digestSize: typeof stored.digestSize === "string" && digestSizes.has(stored.digestSize) ? stored.digestSize as ReaderPreferences["digestSize"] : defaultReaderPreferences.digestSize,
     channels: Array.isArray(stored.channels) ? stored.channels.filter((channel): channel is string => typeof channel === "string" && defaultReaderPreferences.channels.includes(channel)) : [...defaultReaderPreferences.channels],
-    consent: typeof stored.consent === "boolean" ? stored.consent : defaultReaderPreferences.consent,
+    consent: stored.consent === true,
   };
 }
 
@@ -47,6 +48,40 @@ function storeLocally(key: string, value: unknown): boolean {
 }
 
 class RequestDeadlineError extends Error {}
+class UnconfirmedResponse extends Error {}
+class RequestCancelled extends Error {}
+
+function requestHeaders() {
+  try { return deviceHeaders(); }
+  catch { throw new Error(storageUnavailable); }
+}
+
+// A proxy login page, a queued job or an incomplete body is not a receipt.
+async function readReceipt(response: Response): Promise<unknown> {
+  if (!response.ok) throw new Error("Request failed");
+  if (response.status !== 200 || response.redirected || response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+    throw new UnconfirmedResponse();
+  }
+  try { return await response.json(); }
+  catch { throw new UnconfirmedResponse(); }
+}
+
+function verifyDeletion(value: unknown) {
+  const keys = ["deletedPreferences", "deletedSubscriptions", "deletedFeedback", "deletedEvents"];
+  if (!value || typeof value !== "object" || !keys.every(key => {
+    const count = (value as Record<string, unknown>)[key];
+    return typeof count === "number" && Number.isSafeInteger(count) && count >= 0;
+  })) throw new UnconfirmedResponse();
+}
+
+function verifySavedSettings(value: unknown, expected: ReaderPreferences, consentEdited: boolean) {
+  let saved: ReturnType<typeof serverPreferences>;
+  try { saved = serverPreferences(value); } catch { throw new UnconfirmedResponse(); }
+  if (saved.digestSize !== expected.digestSize || saved.categories.length !== expected.categories.length ||
+      !expected.categories.every(topic => saved.categories.includes(topic)) ||
+      (consentEdited && saved.consent !== expected.consent)) throw new UnconfirmedResponse();
+  return saved;
+}
 
 // Aborting limits the browser's wait; it does not prove a write was rolled
 // back on the server. Mutation callers therefore keep timeout outcomes unknown.
@@ -61,6 +96,7 @@ async function requestWithinDeadline<T>(operation: (signal: AbortSignal) => Prom
   try { return await operation(controller.signal); }
   catch (error) {
     if (timedOut) throw new RequestDeadlineError("Request deadline exceeded");
+    if (controller.signal.aborted) throw new RequestCancelled();
     throw error;
   } finally {
     window.clearTimeout(timer);
@@ -70,9 +106,9 @@ async function requestWithinDeadline<T>(operation: (signal: AbortSignal) => Prom
 }
 
 export function PreferenceCenter() {
-  const [preferences, setPreferences] = useState<ReaderPreferences>(defaultReaderPreferences);
+  const [preferences, setPreferences] = useState<ReaderPreferences>(initialPreferences);
   const [pushBusy, setPushBusy] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<{ text: string; warning?: boolean } | null>(null);
   const [noticeFor, setNoticeFor] = useState<"saving" | "privacy">("saving");
   const [privacyBusy, setPrivacyBusy] = useState(false);
   const [featureVotes, setFeatureVotes] = useState<DiscoveryFeatureKey[]>([]);
@@ -87,23 +123,43 @@ export function PreferenceCenter() {
   const consentEdited = useRef(false);
   const featureEdited = useRef(false);
   const mutationLock = useRef(false);
-  const knownHeaders = useRef<Record<string, string> | null>(null);
+  const noticeSource = useRef<HTMLButtonElement | null>(null);
+  const noticePanel = useRef<HTMLDivElement>(null);
   const activeRequests = useRef(new Set<AbortController>());
+  const busy = !localReady || saving || privacyBusy || interestBusy || pushBusy;
 
   useEffect(() => {
     const requests = activeRequests.current;
-    return () => { for (const request of requests) request.abort(); };
+    const abort = () => { for (const request of requests) request.abort(); };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== null && (event.key !== deviceKey || !event.oldValue)) return;
+      abort();
+      // Keep unfinished reading edits, never carry consent over to a new device.
+      consentEdited.current = false;
+      setPreferences(current => readingEdited.current ? { ...current, consent: false } : initialPreferences);
+      if (!featureEdited.current) setFeatureVotes([]);
+      setInterestNotice("");
+      setNotice(null);
+      setLoadingPreferences(false);
+      setLoadNotice("다른 창에서 기기 정보가 바뀌었어요. 설정을 저장하려면 다시 연결해 주세요.");
+    };
+    window.addEventListener("storage", onStorage);
+    return () => { window.removeEventListener("storage", onStorage); abort(); };
   }, []);
 
-  // Reuse only an identity resolved by the existing device helper. Never
-  // silently substitute a different subscription when storage is unavailable.
-  const requestHeaders = useCallback(() => {
-    if (knownHeaders.current) return knownHeaders.current;
-    try {
-      knownHeaders.current = deviceHeaders();
-      return knownHeaders.current;
-    } catch { throw new Error(storageUnavailable); }
-  }, []);
+  useEffect(() => {
+    const source = noticeSource.current;
+    const panel = noticePanel.current;
+    if (busy || !notice || !source || !panel) return;
+    if (document.activeElement !== source && document.activeElement !== document.body) return;
+    const bounds = source.getBoundingClientRect();
+    if (bounds.bottom <= 0 || bounds.top >= window.innerHeight) return;
+    // Disabling a pending control can move keyboard focus to the page body.
+    source.focus({ preventScroll: true });
+    if (panel.getBoundingClientRect().bottom > window.innerHeight) {
+      panel.scrollIntoView({ block: "nearest", behavior: "instant" });
+    }
+  }, [notice, busy]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -133,11 +189,12 @@ export function PreferenceCenter() {
       try { headers = requestHeaders(); }
       catch { setLoadNotice(storageUnavailable); setLoadingPreferences(false); return; }
       requestWithinDeadline((signal) => fetch(`${apiBase}/api/reader/preferences`, { headers, cache: "no-store", signal })
-        .then((response) => response.ok ? response.json() : Promise.reject())
+        .then(readReceipt)
         .then(serverPreferences), activeRequests.current, controller.signal)
         .then((server) => {
           if (!controller.signal.aborted) {
-            // A reading edit is independent of consent. Saving sends both together.
+            if (!isCurrentDevice(headers)) throw new Error(storageUnavailable);
+            // A reading edit is independent of consent.
             const reading = readingEdited.current ? {} : { categories: server.categories, digestSize: server.digestSize };
             const consent = consentEdited.current ? {} : { consent: server.consent };
             setPreferences(current => ({ ...current, ...reading, ...consent }));
@@ -145,16 +202,22 @@ export function PreferenceCenter() {
             setLoadingPreferences(false);
           }
         })
-        .catch(() => { if (!controller.signal.aborted) { setLoadingPreferences(false); setLoadNotice("저장된 설정을 불러오지 못했어요. 이 기기에는 저장할 수 있어요. 온라인에 저장하려면 다시 연결해 주세요."); } });
+        .catch(error => {
+          if (controller.signal.aborted || error instanceof RequestCancelled) return;
+          setLoadingPreferences(false);
+          setLoadNotice(current => current || (isCurrentDevice(headers)
+            ? "저장된 설정을 불러오지 못했어요. 이 기기에는 저장할 수 있어요. 온라인에 저장하려면 다시 연결해 주세요."
+            : storageUnavailable));
+        });
     }, 0);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [reload, requestHeaders]);
+  }, [reload]);
 
   const updatePreferences = (update: (current: ReaderPreferences) => ReaderPreferences) => {
     if (mutationLock.current) return;
     readingEdited.current = true;
     setPreferences(update);
-    setNotice("");
+    setNotice(null);
   };
   const toggle = (field: "categories" | "channels", value: string) => updatePreferences((current) => ({ ...current, [field]: current[field].includes(value) ? current[field].filter((item) => item !== value) : [...current[field], value] }));
   const toggleFeature = (key: DiscoveryFeatureKey) => {
@@ -183,55 +246,85 @@ export function PreferenceCenter() {
         body: JSON.stringify({ ...event, editionId: 0, storyId: null }),
         signal,
       }), activeRequests.current)));
+      if (!isCurrentDevice(headers)) return;
       if (responses.some((response) => !response.ok)) throw new Error("interest save failed");
       setInterestNotice(localSaved ? "관심 기능을 기록했어요. 현재 결제나 자동 결제는 없습니다." : "관심 기능을 온라인에 기록했어요. 이 기기에는 저장하지 못했습니다. 결제는 없습니다.");
     } catch (error) {
+      if (error instanceof RequestCancelled) return;
       setInterestNotice(error instanceof RequestDeadlineError ? "응답이 늦어 관심 기능의 온라인 반영 여부를 확인하지 못했어요. 선택은 유지되며 다시 확인할 수 있어요. 결제는 없습니다." : localSaved ? "이 기기에만 관심 기능을 저장했어요. 온라인에 반영하려면 다시 보내 주세요. 결제는 없습니다." : "관심 기능을 저장하지 못했어요. 선택한 내용은 유지되니 저장소와 연결을 확인한 뒤 다시 시도해 주세요. 결제는 없습니다.");
     } finally {
       mutationLock.current = false;
       setInterestBusy(false);
     }
   };
-  const save = async () => {
+  const save = async (button: HTMLButtonElement) => {
     if (mutationLock.current || loadingPreferences) return;
+    noticeSource.current = button;
+    setNotice(null);
     setNoticeFor("saving");
     if (!preferences.categories.length) {
-      setNotice("관심 분야를 한 개 이상 선택해 주세요.");
+      setNotice({ warning: true, text: "관심 분야를 한 개 이상 선택해 주세요." });
       return;
     }
     mutationLock.current = true;
     readingEdited.current = true;
     setSaving(true);
     const snapshot = normalizePreferences(preferences);
-    const localSaved = storeLocally(preferenceKey, snapshot);
+    const updateConsent = consentEdited.current;
+    let localSaved = storeLocally(preferenceKey, snapshot);
     try {
-      if (loadNotice && !consentEdited.current) {
-        setNotice(localSaved
-          ? "이 기기에만 저장했어요. 수신 동의 여부를 확인하려면 다시 연결한 뒤 설정을 저장해 주세요."
-          : storageUnavailable);
+      if (loadNotice && !updateConsent) {
+        setNotice({ warning: true, text: localSaved
+          ? "이 기기에만 저장했어요. 온라인에 반영하려면 다시 연결한 뒤 설정을 저장해 주세요."
+          : storageUnavailable });
         return;
       }
-      const response = await requestWithinDeadline((signal) => fetch(`${apiBase}/api/reader/preferences`, { method: "PUT", headers: requestHeaders(), body: JSON.stringify({ categories: snapshot.categories, digestSize: snapshot.digestSize, consent: snapshot.consent }), signal }), activeRequests.current);
-      if (!response.ok) throw new Error("save failed");
+      const headers = requestHeaders();
+      const body = JSON.stringify({
+        categories: snapshot.categories, digestSize: snapshot.digestSize,
+        // A reading-only save must not replay an opt-in from an older tab.
+        consent: updateConsent ? snapshot.consent : undefined,
+      });
+      const saved = await requestWithinDeadline(async signal => {
+        const response = await fetch(`${apiBase}/api/reader/preferences`, { method: "PUT", headers, body, signal });
+        return verifySavedSettings(await readReceipt(response), snapshot, updateConsent);
+      }, activeRequests.current);
+      if (!isCurrentDevice(headers)) throw new UnconfirmedResponse();
+      readingEdited.current = consentEdited.current = false;
+      if (saved.consent !== snapshot.consent) {
+        const reconciled = { ...snapshot, consent: saved.consent };
+        setPreferences(reconciled);
+        localSaved = storeLocally(preferenceKey, reconciled);
+      }
       setLoadNotice("");
       void refreshNotifications();
-      setNotice(localSaved ? "내 관심 분야와 분량을 저장했습니다." : "온라인 설정을 저장했어요. 이 기기에는 기억하지 못했으니 저장소 설정을 확인해 주세요.");
+      if (!localSaved) setNotice({ warning: true, text: "온라인 설정을 저장했어요. 이 기기에는 기억하지 못했으니 저장소 설정을 확인해 주세요." });
+      else if (updateConsent) setNotice({ text: saved.consent
+        ? "읽기 설정과 수신 동의를 저장했습니다. 알림을 받으려면 이 기기를 등록해 주세요."
+        : "읽기 설정을 저장했습니다. 연결된 모든 기기의 알림 발송을 중단했어요." });
+      else setNotice({ text: "내 관심 분야와 분량을 저장했습니다." });
     } catch (error) {
-      setNotice(error instanceof RequestDeadlineError ? `${localSaved ? "이 기기에는 저장했지만 " : "응답이 늦어 "}온라인 설정의 반영 여부를 확인하지 못했어요. 선택은 유지되니 연결을 확인한 뒤 다시 저장해 주세요.` : localSaved ? "이 기기에는 저장했습니다. 온라인 설정에는 반영하지 못했으니 다시 저장해 주세요." : error instanceof Error && error.message === storageUnavailable ? storageUnavailable : "설정을 저장하지 못했어요. 선택한 내용은 유지되니 연결과 저장소를 확인한 뒤 다시 시도해 주세요.");
+      if (error instanceof RequestCancelled) return;
+      if (error instanceof RequestDeadlineError || error instanceof UnconfirmedResponse) {
+        setNotice({ warning: true, text: `${localSaved ? "이 기기에는 저장했지만 " : ""}온라인 설정의 반영 여부를 확인하지 못했어요. 선택은 유지되니 연결을 확인한 뒤 다시 저장해 주세요.` });
+      } else if (localSaved) setNotice({ warning: true, text: "이 기기에는 저장했습니다. 온라인 설정에는 반영하지 못했으니 다시 저장해 주세요." });
+      else setNotice({ warning: true, text: error instanceof Error && error.message === storageUnavailable ? storageUnavailable : "설정을 저장하지 못했어요. 선택한 내용은 유지되니 연결과 저장소를 확인한 뒤 다시 시도해 주세요." });
     } finally { mutationLock.current = false; setSaving(false); }
   };
-  const exportData = async () => {
+  const exportData = async (button: HTMLButtonElement) => {
     if (mutationLock.current) return;
     mutationLock.current = true;
+    noticeSource.current = button;
     setNoticeFor("privacy");
-    setNotice("");
+    setNotice(null);
     setPrivacyBusy(true);
     try {
+      const headers = requestHeaders();
       const serverData = await requestWithinDeadline(async (signal) => {
-        const response = await fetch(`${apiBase}/api/reader/data`, { headers: requestHeaders(), cache: "no-store", signal });
-        if (!response.ok) throw new Error("export failed");
-        return response.json();
+        const response = await fetch(`${apiBase}/api/reader/data`, { headers, cache: "no-store", signal });
+        return readReceipt(response);
       }, activeRequests.current);
+      if (!serverData || typeof serverData !== "object" || !("exportedAt" in serverData) || !isCurrentDevice(headers)) throw new UnconfirmedResponse();
       const deviceData = Object.fromEntries(
         Object.keys(window.localStorage)
           .filter((key) => key.startsWith("achim-gyeol-"))
@@ -239,31 +332,40 @@ export function PreferenceCenter() {
       );
       const blob = new Blob([JSON.stringify({ server: serverData, device: deviceData }, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob); const anchor = document.createElement("a"); anchor.href = url; anchor.download = "achim-gyeol-my-data.json"; anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setNotice("아침결에 저장된 내 데이터를 내려받았습니다.");
-    } catch { setNotice("내 데이터를 내려받지 못했습니다. 저장소와 연결을 확인한 뒤 다시 시도해 주세요."); }
+      setNotice({ text: "내 데이터 다운로드를 시작했습니다. 브라우저의 다운로드 목록에서 확인해 주세요." });
+    } catch (error) {
+      if (!(error instanceof RequestCancelled)) setNotice({ warning: true, text: "내 데이터를 내려받지 못했습니다. 저장소와 연결을 확인한 뒤 다시 시도해 주세요." });
+    }
     finally { mutationLock.current = false; setPrivacyBusy(false); }
   };
-  const clearData = async () => {
+  const clearData = async (button: HTMLButtonElement) => {
     if (mutationLock.current) return;
-    if (!window.confirm("아침결에 저장된 알림·설정·이용 기록을 모두 삭제할까요? 이 작업은 되돌릴 수 없습니다.")) return;
+    if (!window.confirm("알림, 설정, 저장한 날짜와 이용 기록을 모두 삭제할까요? 이 작업은 되돌릴 수 없습니다.")) return;
+    if (!beginNotificationChange()) return;
     mutationLock.current = true;
+    noticeSource.current = button;
     setNoticeFor("privacy");
-    setNotice("");
+    setNotice(null);
     setPrivacyBusy(true);
-    beginNotificationChange();
     let removed = false;
     try {
-      const response = await requestWithinDeadline((signal) => fetch(`${apiBase}/api/reader/data`, { method: "DELETE", headers: requestHeaders(), signal }), activeRequests.current);
-      if (!response.ok) throw new Error("delete failed");
+      const headers = requestHeaders();
+      await requestWithinDeadline(async signal => {
+        const response = await fetch(`${apiBase}/api/reader/data`, { method: "DELETE", headers, signal });
+        verifyDeletion(await readReceipt(response));
+      }, activeRequests.current);
+      if (!isCurrentDevice(headers)) throw new UnconfirmedResponse();
       removed = true;
       let alertRemoved = true;
       try {
         const registration = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration() : undefined;
         const subscription = await registration?.pushManager?.getSubscription();
-        if (subscription) alertRemoved = await subscription.unsubscribe();
+        if (subscription && isCurrentDevice(headers)) alertRemoved = await subscription.unsubscribe();
       } catch {
         alertRemoved = false;
       }
+      if (!isCurrentDevice(headers)) throw new UnconfirmedResponse();
+      for (const request of activeRequests.current) request.abort();
       let deviceCleared = true;
       try {
         Object.keys(window.localStorage)
@@ -271,14 +373,21 @@ export function PreferenceCenter() {
           .forEach((key) => window.localStorage.removeItem(key));
         Object.keys(window.sessionStorage).filter(key => key.startsWith("achim-gyeol-")).forEach(key => window.sessionStorage.removeItem(key));
       } catch { deviceCleared = false; }
-      knownHeaders.current = null;
-      readingEdited.current = consentEdited.current = true;
-      setPreferences(normalizePreferences(defaultReaderPreferences));
+      readingEdited.current = consentEdited.current = featureEdited.current = false;
+      setLoadingPreferences(false);
+      setPreferences(initialPreferences);
       setFeatureVotes([]);
       setInterestNotice("");
       setLoadNotice("");
-      setNotice(deviceCleared && alertRemoved ? "아침결에 저장된 내 데이터를 모두 삭제했습니다." : "온라인 데이터는 삭제했습니다. 이 기기의 정보나 알림 해제를 마치지 못했으니 브라우저 설정을 확인해 주세요.");
-    } catch (error) { setNotice(error instanceof RequestDeadlineError ? "응답이 늦어 데이터 삭제 여부를 확인하지 못했어요. 이 화면의 정보는 그대로 두었습니다. 연결을 확인한 뒤 삭제를 다시 시도해 주세요." : "데이터 삭제를 완료하지 못했습니다. 잠시 후 다시 시도해 주세요."); }
+      setNotice(deviceCleared && alertRemoved
+        ? { text: "아침결에 저장된 내 데이터를 모두 삭제했습니다." }
+        : { warning: true, text: "온라인 데이터는 삭제했습니다. 이 기기의 정보나 알림 해제를 마치지 못했으니 브라우저 설정을 확인해 주세요." });
+    } catch (error) {
+      if (error instanceof RequestCancelled) return;
+      setNotice({ warning: true, text: error instanceof RequestDeadlineError || error instanceof UnconfirmedResponse
+        ? "데이터 삭제 여부를 확인하지 못했어요. 이 기기의 정보는 그대로 두었습니다. 연결을 확인한 뒤 삭제를 다시 시도해 주세요."
+        : "데이터 삭제를 완료하지 못했습니다. 잠시 후 다시 시도해 주세요." });
+    }
     finally {
       finishNotificationChange(removed ? "inactive" : undefined);
       mutationLock.current = false;
@@ -292,22 +401,25 @@ export function PreferenceCenter() {
   }
 
   function onSubscriptionChange(subscribed: boolean) {
-    // Unsubscribing one device only withdraws consent if it was the last one.
-    consentEdited.current = subscribed;
+    // The subscription operation already persisted consent. Never replay it
+    // on the next reading edit, even after enrolling a new device.
+    consentEdited.current = false;
     if (subscribed) setPreferences(current => ({ ...current, consent: true }));
-    else reloadPreferences();
+    reloadPreferences();
   }
 
   function onPushBusy(value: boolean) {
     mutationLock.current = value;
     setPushBusy(value);
-    if (value) setNotice("");
+    if (value) setNotice(null);
   }
 
-  const message = notice && <div role="status" className={styles.notice}>
-    <span>{notice}</span><button type="button" onClick={() => setNotice("")}>확인</button>
+  const message = notice && <div ref={noticePanel} role="status" className={styles.notice} data-warning={notice.warning}>
+    <span>{notice.text}</span><button type="button" onClick={() => {
+      setNotice(null);
+      noticeSource.current?.focus();
+    }}>확인</button>
   </div>;
-  const busy = !localReady || saving || privacyBusy || interestBusy || pushBusy;
   const selectedCount = preferences.categories.length;
   const allSelected = selectedCount === categories.length;
   return <div className={styles.page}>
@@ -354,42 +466,43 @@ export function PreferenceCenter() {
       <div className={"preference-summary " + styles.save}>
         <h2>선택한 설정</h2>
         <p>관심 분야 {selectedCount}개 · {preferences.digestSize === "compact" ? "빠르게" : preferences.digestSize === "standard" ? "기본" : "깊게"}</p>
-        <label>
+        <label aria-busy={!localReady}>
           <input type="checkbox" checked={preferences.consent} disabled={busy}
             onChange={event => {
               const consent = event.target.checked;
               consentEdited.current = true;
               setPreferences(current => ({ ...current, consent }));
-              setNotice("");
+              setNotice(null);
             }} />
-          <span><strong>브리핑 수신에 동의합니다</strong>
-            <small>해제하고 저장하면 연결된 기기의 발송이 중단돼요. 다시 받으려면 기기에서 알림을 등록하세요.</small>
+          <span><strong>{localReady ? "브리핑 수신에 동의합니다" : "브리핑 수신 동의 확인 중"}</strong>
+            <small>동의를 해제하고 저장하면 모든 기기에서 알림이 멈춰요. 다시 받으려면 기기마다 알림을 등록해 주세요.</small>
           </span>
         </label>
-        <button type="button" className="studio-primary" onClick={() => void save()}
+        <button type="button" className="studio-primary" onClick={event => void save(event.currentTarget)}
           disabled={busy || loadingPreferences || !selectedCount} aria-busy={saving}
           aria-describedby={selectedCount ? undefined : "topic-selection"}>
           <Check size={15} aria-hidden="true" /> {saving ? "저장 중…" : "설정 저장"}
         </button>
-        <button className={styles.reset} type="button" disabled={busy} onClick={() => {
+        {noticeFor === "saving" && message}
+        <button className={styles.reset} type="button" disabled={busy} onClick={event => {
+          noticeSource.current = event.currentTarget;
           updatePreferences(current => ({ ...normalizePreferences(defaultReaderPreferences), consent: current.consent }));
           setNoticeFor("saving");
-          setNotice("기본값으로 바꿨어요. 반영하려면 설정 저장을 눌러주세요.");
+          setNotice({ text: "기본값으로 바꿨어요. 반영하려면 설정 저장을 눌러 주세요." });
         }}><RotateCcw size={14} aria-hidden="true" /> 읽기 설정 초기화</button>
-        {noticeFor === "saving" && message}
       </div>
     </section>
     <section className={styles.privacy} aria-labelledby="privacy-title">
       <h2 id="privacy-title">내 데이터 관리</h2>
       <p>전체 데이터를 삭제하면 알림과 설정, 저장한 날짜, 이용 기록이 사라져요. 삭제한 데이터는 되돌릴 수 없어요.</p>
       <div>
-        <button type="button" onClick={() => void exportData()} disabled={busy}><Download size={16} aria-hidden="true" /> 내 데이터 받기</button>
-        <button type="button" className={styles.danger} onClick={() => void clearData()} disabled={busy}><Trash2 size={16} aria-hidden="true" /> 전체 데이터 삭제</button>
+        <button type="button" onClick={event => void exportData(event.currentTarget)} disabled={busy}><Download size={16} aria-hidden="true" /> 내 데이터 받기</button>
+        <button type="button" className={styles.danger} onClick={event => void clearData(event.currentTarget)} disabled={busy}><Trash2 size={16} aria-hidden="true" /> 전체 데이터 삭제</button>
       </div>
       {noticeFor === "privacy" && message}
     </section>
     <div className="preference-discovery">
-      <PreferenceBlock title="다음에 생기면 좋을 기능" description="지금은 계속 무료입니다. 어떤 기능이 생기면 더 자주 쓸지 알려주시면 다음 업데이트의 우선순위를 정하는 데 반영합니다."><div className="discovery-options">{discoveryFeatures.map(({ key, title, description }) => { const selected = featureVotes.includes(key); return <button key={key} type="button" role="checkbox" aria-checked={selected} aria-label={title} disabled={busy} className={`discovery-option${selected ? " active" : ""}`} onClick={() => toggleFeature(key)}><span className="discovery-option-copy"><strong>{title}</strong><small>{description}</small></span><span className="discovery-option-check" aria-hidden="true"><Check size={14} /></span></button>; })}</div><div className="discovery-footer"><p><ShieldCheck size={15} /> 선택한 기능만 익명으로 집계합니다. 이름·연락처는 받지 않습니다.</p><button type="button" className="studio-secondary" onClick={() => void saveFeatureInterest()} disabled={busy} aria-busy={interestBusy}>{interestBusy ? "저장 중…" : "관심 기능 저장"}</button></div>{interestNotice && <p className="discovery-status" role="status">{interestNotice}</p>}</PreferenceBlock>
+      <PreferenceBlock title="다음에 생기면 좋을 기능" description="지금은 계속 무료입니다. 어떤 기능이 생기면 더 자주 쓸지 알려주시면 다음 업데이트의 우선순위를 정하는 데 반영합니다."><div className="discovery-options">{discoveryFeatures.map(({ key, title, description }) => { const selected = featureVotes.includes(key); return <button key={key} type="button" role="checkbox" aria-checked={selected} aria-labelledby={`feature-${key}`} aria-describedby={`feature-description-${key}`} disabled={busy} className={`discovery-option${selected ? " active" : ""}`} onClick={() => toggleFeature(key)}><span className="discovery-option-copy"><strong id={`feature-${key}`}>{title}</strong><small id={`feature-description-${key}`}>{description}</small></span><span className="discovery-option-check" aria-hidden="true"><Check size={14} /></span></button>; })}</div><div className="discovery-footer"><p><ShieldCheck size={15} /> 선택한 기능만 익명으로 집계합니다. 이름·연락처는 받지 않습니다.</p><button type="button" className="studio-secondary" onClick={() => void saveFeatureInterest()} disabled={busy} aria-busy={interestBusy}>{interestBusy ? "저장 중…" : "관심 기능 저장"}</button></div>{interestNotice && <p className="discovery-status" role="status">{interestNotice}</p>}</PreferenceBlock>
     </div>
   </div>;
 }

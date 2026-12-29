@@ -28,7 +28,7 @@ export const metadata: Metadata = {
   icons: {
     icon: [{ url: `${basePath}/mail-icon.svg`, type: "image/svg+xml" }],
     shortcut: `${basePath}/mail-icon.svg`,
-    apple: `${basePath}/mail-icon.svg`,
+    apple: [{ url: `${basePath}/apple-touch-icon.png`, sizes: "180x180", type: "image/png" }],
   },
   applicationName: "아침결",
   appleWebApp: { capable: true, title: "아침결", statusBarStyle: "default" },

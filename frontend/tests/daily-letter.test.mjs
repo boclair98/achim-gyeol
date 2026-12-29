@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { cachedLiveBriefing, distinctText, editionSourceCount, filterEditionStories, fragmentStoryId, parseLiveBriefing, newsPhotoUrl, readingOrder, readingSettings, safeNewsUrl, storyLead, validEditionDate } from '../lib/daily-letter.ts';
+import { cachedLiveBriefing, confirmationLabel, distinctText, editionSourceCount, editionStorage, filterEditionStories, fragmentStoryId, parseLiveBriefing, newsPhotoUrl, readingOrder, readingSettings, safeNewsUrl, storyLead, validEditionDate } from '../lib/daily-letter.ts';
 
 const story = { id: 9, category: '스포츠', title: '검사 기사', summary: '첫 문장입니다. 전체 맥락도 남습니다.', sources: [{ publisher: '검사 출처', url: 'https://example.com/news' }] };
 const edition = { id: 7, dateLabel: '11월 4일 수요일', briefingDate: '2026-11-04', productionReady: true, stories: [story] };
@@ -31,6 +31,60 @@ test('malformed evidence and correction fields cannot reach the reader or overwr
 test('cached fallback requires a genuine dated production edition', () => {
   assert.deepEqual(cachedLiveBriefing(JSON.stringify(edition)), edition);
   for (const value of ['bad', null, JSON.stringify({ ...edition, productionReady: false }), JSON.stringify({ ...edition, briefingDate: '2026-02-30' }), JSON.stringify({ ...edition, stories: [] })]) assert.equal(cachedLiveBriefing(value), null);
+});
+test('확인 대상은 자료가 가리키는 범위로 좁히고 확인 중인 제목과 중복하지 않는다', () => {
+  const pending = { ...story, verificationStatus: 'DEVELOPING' };
+  const checking = (...reviewFigures) => ({ ...pending, claims: [{ statement: story.summary, sources: [], reviewFigures }] });
+  assert.equal(confirmationLabel(checking('2027년 6월')), '날짜 확인 중');
+  assert.equal(confirmationLabel(checking('2,639억 원')), '금액 확인 중');
+  assert.equal(confirmationLabel(checking('30일')), '일부 수치 확인 중');
+  assert.equal(confirmationLabel(checking('2027년 6월', '20명')), '일부 수치 확인 중');
+  assert.equal(confirmationLabel({ ...pending, title: '부동산 PF 규제 완화, 연장 기한 확인 중' }), null);
+  assert.equal(confirmationLabel({ ...checking('2027년 6월'), corrections: [{}] }), '추가 확인 중');
+  assert.equal(confirmationLabel(pending), '추가 확인 중');
+  assert.equal(confirmationLabel({ ...checking('30일'), verificationStatus: 'CONFLICTING' }), '출처 내용 다름');
+});
+
+test('numeric review notes are optional lists of non-empty strings', () => {
+  const claim = { statement: story.summary, sources: story.sources };
+  const withClaim = fields => ({ ...edition, stories: [{ ...story, claims: [{ ...claim, ...fields }] }] });
+  for (const fields of [{}, { reviewFigures: [] }, { reviewFigures: ['48시간'] }]) {
+    assert.deepEqual(parseLiveBriefing(withClaim(fields)), withClaim(fields));
+  }
+  for (const reviewFigures of [null, 48, '48시간', ['  '], [42], ['48시간', null]]) {
+    assert.throws(() => parseLiveBriefing(withClaim({ reviewFigures })));
+  }
+});
+test('dated and latest links recover the last successful copy for that date only', () => {
+  const saved = new Map();
+  const cache = editionStorage({
+    getItem: key => saved.get(key) ?? null,
+    setItem: (key, value) => saved.set(key, value),
+    removeItem: key => saved.delete(key),
+  });
+  const date = edition.briefingDate;
+  const revised = { ...edition, coreStoryIds: [story.id] };
+  cache.save(date, edition);
+  assert.equal(cache.read(''), null);
+  cache.save('', revised);
+  assert.deepEqual(cache.read(date), revised);
+  cache.save(date, edition);
+  assert.deepEqual(cache.read(''), edition);
+  cache.save('', { ...edition, productionReady: false });
+  cache.save(date, { ...edition, stories: [] });
+  assert.deepEqual(cache.read(date), edition);
+  const previous = { ...edition, briefingDate: '2026-11-03' };
+  cache.save(previous.briefingDate, previous);
+  cache.save(previous.briefingDate, revised);
+  assert.deepEqual(cache.read(previous.briefingDate), previous);
+  cache.withdraw(date);
+  assert.equal(cache.read(date), null);
+  assert.equal(cache.read(''), null);
+  assert.deepEqual(cache.read(previous.briefingDate), previous);
+  cache.save('', revised);
+  cache.withdraw('');
+  assert.equal(cache.read(date), null);
+  assert.deepEqual(cache.read(previous.briefingDate), previous);
 });
 test('source and image URLs reject scripts, credentials and malformed values', () => {
   assert.equal(safeNewsUrl('https://example.com/a'), 'https://example.com/a');

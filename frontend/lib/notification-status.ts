@@ -1,7 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { deviceHeaders } from "./device";
+import { deviceHeaders, deviceKey, isCurrentDevice } from "./device";
 
 type DeviceState = {
   status: "checking" | "active" | "inactive" | "unknown";
@@ -33,7 +33,8 @@ export function beginNotificationChange() {
 export function finishNotificationChange(status?: "active" | "inactive") {
   writing = false;
   pending = undefined;
-  if (status) publish({ status, registered: status === "active" });
+  if (status === "active") publish({ status, registered: true });
+  else if (status === "inactive") publish(browserRestriction() ?? { status, registered: false });
   else void refreshNotifications();
 }
 
@@ -67,23 +68,28 @@ export function browserReady() {
   return Promise.race([navigator.serviceWorker.ready, deadline]).finally(() => window.clearTimeout(timer));
 }
 
-export async function pushRequest(path: string, method: "GET" | "POST" | "DELETE", payload?: object) {
+export async function pushRequest(path: string, method: "GET" | "POST" | "DELETE", payload?: object, device?: Record<string, string>) {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 15_000);
   try {
+    const headers = device ?? (payload ? deviceHeaders() : undefined);
+    if (headers && !isCurrentDevice(headers)) throw new Error();
     const response = await fetch(apiBase + "/api/push/" + path, {
       method, signal: controller.signal, cache: "no-store",
-      headers: payload ? deviceHeaders() : undefined, body: payload ? JSON.stringify(payload) : undefined,
+      headers, body: payload ? JSON.stringify(payload) : undefined,
     });
-    if (!response.ok) throw new Error();
-    return method === "DELETE" ? null : await response.json();
+    const expected = method === "DELETE" ? 204 : path === "subscriptions" ? 201 : 200;
+    if (response.status !== expected || response.redirected) throw new Error();
+    const receipt = method === "DELETE" ? null : await response.json();
+    if (headers && !isCurrentDevice(headers)) throw new Error();
+    return receipt;
   } catch {
     throw new Error("응답을 확인하지 못했어요. 연결과 이 기기의 등록 상태를 확인해 주세요.");
   } finally { window.clearTimeout(timer); }
 }
 
-// Opening a page must not silently subscribe, send a test push, or undo an opt-out.
-async function inspectDevice(): Promise<DeviceState> {
+// Removing a subscription cannot grant browser permission or install an iOS app.
+function browserRestriction(): DeviceState | undefined {
   const standalone = matchMedia("(display-mode: standalone)").matches ||
     (navigator as Navigator & { standalone?: boolean }).standalone;
   if (!standalone && (isAppleMobile() || new URLSearchParams(location.search).get("ios-guide") === "1")) {
@@ -95,6 +101,12 @@ async function inspectDevice(): Promise<DeviceState> {
   }
   if (Notification.permission === "denied") return { status: "inactive", issue: "blocked" };
   if (Notification.permission !== "granted") return { status: "inactive" };
+}
+
+// Opening a page must not silently subscribe, send a test push, or undo an opt-out.
+async function inspectDevice(): Promise<DeviceState> {
+  const restriction = browserRestriction();
+  if (restriction) return restriction;
   const registration = await browserReady();
   const current = await registration.pushManager.getSubscription();
   if (!current) return { status: "inactive", issue: savedEndpoint() ? "renew" : undefined };
@@ -120,7 +132,14 @@ function onPageShow(event: PageTransitionEvent) {
 }
 
 function onStorage(event: StorageEvent) {
-  if (!event.key || event.key === serverKey) void refreshNotifications();
+  if (!event.key || (event.key === deviceKey && event.oldValue) || (event.key === serverKey && !event.newValue)) {
+    revision++;
+    pending = undefined;
+    publish(browserRestriction() ?? { status: "inactive" });
+    if (event.newValue) void refreshNotifications();
+    return;
+  }
+  if (event.key === serverKey) void refreshNotifications();
 }
 
 function subscribe(notify: () => void) {

@@ -54,6 +54,7 @@
 .page .notifications :global(.schedule-preference) { margin-top: 10px; }
 .page .save h2 { margin: 0; font-size: 22px; }
 .page .save label { min-height: 44px; }
+.page .save label[aria-busy="true"] input { visibility: hidden; }
 .page :global(.preference-status) button { color: var(--green); min-height: 44px; font-weight: 600; }
 .page :global(.preference-block) button { border-color: #799286; }
 .controls, .privacy > div {
@@ -153,13 +154,16 @@
 .page .reading :global(.choice-grid) button:not([aria-pressed=true]) svg { visibility: hidden; }
 .page .reading :global(.digest-options) button[aria-pressed=true] strong::after { content: " ✓"; }
 .page :is(button, summary, input):focus-visible, .notifications:focus-visible {
-  outline: 2px solid #09634a;
+  outline: 3px solid #09634a;
   outline-offset: 3px;
 }
 .page .notice {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  scroll-margin-block: 16px;
+  line-height: 1.65;
   margin-top: 16px;
   padding: 12px;
   font-size: 15px;
@@ -168,6 +172,8 @@
   border-left: 3px solid var(--green);
   text-align: left;
 }
+.page .notice span { flex: 1 1 10em; min-width: 0; overflow-wrap: anywhere; }
+.page .notice[data-warning="true"] { background: #fff; color: #a33024; border-left-color: currentColor; }
 .page .notice button { margin-left: auto; flex: none; }
 @media(min-width:781px) {
   .notifications:has(.controls:not(:empty)) {

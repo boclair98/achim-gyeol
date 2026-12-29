@@ -2,6 +2,10 @@ import { expect, test, type Page } from "@playwright/test";
 
 const allCategories = ["정책", "경제", "금융", "사회", "국제", "테크", "생활", "문화", "스포츠", "e스포츠"];
 const serverSettings = { categories: allCategories.join(","), digestSize: "standard", consent: true };
+const deletionReceipt = { deletedPreferences: 1, deletedSubscriptions: 0, deletedFeedback: 0, deletedEvents: 0 };
+function savedSettings(body: Record<string, unknown>, consent = serverSettings.consent) {
+  return { categories: (body.categories as string[]).join(","), digestSize: body.digestSize, consent: body.consent ?? consent };
+}
 const archiveEntry = {
   briefingDate: "2026-11-23", dateLabel: "11월 23일 월요일", lead: "회귀 검증용 실제 응답 제목",
   readMinutes: 5, verifiedCount: 2, storyCount: 3,
@@ -134,7 +138,7 @@ test("a late preferences response cannot overwrite an edit or the saved request"
       return route.fulfill({ json: { ...serverSettings, digestSize: "deep" } });
     }
     body = route.request().postDataJSON();
-    return route.fulfill({ json: {} });
+    return route.fulfill({ json: savedSettings(body!) });
   });
   await page.goto("/preferences/");
   const sports = page.locator(".choice-grid").getByRole("button", { name: "스포츠", exact: true });
@@ -161,7 +165,7 @@ async function delayPreferences(page: Page, server: typeof serverSettings) {
       return route.fulfill({ json: server });
     }
     writes.push(route.request().postDataJSON());
-    return route.fulfill({ json: {} });
+    return route.fulfill({ json: savedSettings(route.request().postDataJSON(), server.consent) });
   });
   await page.goto("/preferences/");
   return { release, writes };
@@ -172,10 +176,11 @@ test("a reading edit during loading preserves the existing opt-out on save", asy
   const save = page.getByRole("button", { name: "설정 저장", exact: true });
   await page.getByRole("button", { name: /깊게/ }).click();
   await expect(save).toBeDisabled();
+  await expect(page.getByRole("checkbox", { name: /브리핑 수신/ })).not.toBeChecked();
   release();
   await save.click();
   await expect(page.getByRole("status")).toContainText("저장했습니다");
-  expect(writes).toMatchObject([{ digestSize: "deep", consent: false }]);
+  expect(writes).toEqual([{ categories: allCategories, digestSize: "deep" }]);
   await expect(page.getByRole("checkbox", { name: /브리핑 수신/ })).not.toBeChecked();
 });
 
@@ -188,7 +193,7 @@ test("a failed settings lookup cannot silently opt a reader in or out", async ({
       return route.fulfill({ json: { ...serverSettings, consent: false } });
     }
     writes.push(route.request().postDataJSON());
-    return route.fulfill({ json: {} });
+    return route.fulfill({ json: savedSettings(route.request().postDataJSON(), false) });
   });
   await page.goto("/preferences/");
   const reconnect = page.getByRole("button", { name: "다시 연결", exact: true });
@@ -203,10 +208,27 @@ test("a failed settings lookup cannot silently opt a reader in or out", async ({
   await expect(page.getByRole("checkbox", { name: /브리핑 수신/ })).not.toBeChecked();
   await save.click();
   await expect(page.getByRole("status")).toContainText("저장했습니다");
-  expect(writes).toEqual([{ categories: allCategories, digestSize: "deep", consent: false }]);
+  expect(writes).toEqual([{ categories: allCategories, digestSize: "deep" }]);
+});
+
+test("기기 저장 값을 읽기 전에는 동의 해제 상태로 잘못 표시하지 않는다", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("achim-gyeol-reader-preferences", JSON.stringify({ consent: true })));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/_next/static/**/*.js*", async route => { await gate; await route.continue(); });
+  await page.route("**/api/reader/preferences", route => route.fulfill({ json: { ...serverSettings, consent: true } }));
+  await page.goto("/preferences/", { waitUntil: "commit" });
+  const consent = page.getByRole("checkbox", { name: /브리핑 수신/ });
+  try {
+    await expect(page.getByRole("heading", { name: "선택한 설정" })).toBeVisible();
+    await expect(consent).toHaveCount(0, { timeout: 1500 });
+    await expect(page.getByText("브리핑 수신 동의 확인 중")).toBeVisible();
+  } finally { release(); }
+  await expect(consent).toBeChecked();
 });
 
 test("withdrawing consent during loading leaves the saved reading settings intact", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("achim-gyeol-reader-preferences", JSON.stringify({ consent: true })));
   const { release, writes } = await delayPreferences(page, { categories: "경제", digestSize: "compact", consent: true });
   await page.getByRole("checkbox", { name: /브리핑 수신/ }).uncheck();
   release();
@@ -215,12 +237,77 @@ test("withdrawing consent during loading leaves the saved reading settings intac
   expect(writes).toEqual([{ categories: ["경제"], digestSize: "compact", consent: false }]);
 });
 
+test("only an unsaved consent edit is sent, and reading-only saves show the latest server consent", async ({ page }) => {
+  const writes: Record<string, unknown>[] = [];
+  await page.route("**/api/reader/preferences", route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: serverSettings });
+    const body = route.request().postDataJSON();
+    writes.push(body);
+    if (writes.length === 1) return route.fulfill({ status: 503 });
+    // Another tab re-enrolled the device after this tab's successful opt-out.
+    return route.fulfill({ json: savedSettings(body, true) });
+  });
+  await page.goto("/preferences/");
+  const save = page.getByRole("button", { name: "설정 저장", exact: true });
+  const checkbox = page.getByRole("checkbox", { name: /브리핑 수신/ });
+  await expect(save).toBeEnabled();
+  await checkbox.uncheck();
+  await save.click();
+  await expect(page.getByRole("status")).toContainText("다시 저장");
+  await save.click();
+  await expect(page.getByRole("status")).toContainText("저장했습니다");
+  await expect(checkbox).not.toBeChecked();
+  await page.getByRole("button", { name: /깊게/ }).click();
+  await save.click();
+  await expect(page.getByRole("status")).toContainText("저장했습니다");
+  expect(writes.map(body => body.consent)).toEqual([false, false, undefined]);
+  await expect(checkbox).toBeChecked();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("achim-gyeol-reader-preferences")!).consent)).toBe(true);
+});
+
+test("a mobile save near the bottom keeps the result visible and keyboard focus usable", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.route("**/api/reader/preferences", route => route.fulfill({ json: serverSettings }));
+  await page.goto("/preferences/");
+  const save = page.getByRole("button", { name: "설정 저장", exact: true });
+  await expect(save).toBeEnabled();
+  await save.focus();
+  await save.evaluate(element => window.scrollBy({ top: element.getBoundingClientRect().bottom - innerHeight + 3, behavior: "instant" }));
+  await page.keyboard.press("Enter");
+  const result = page.getByRole("status");
+  await expect(result).toContainText("저장했습니다");
+  await expect(result).toBeInViewport({ ratio: 0.99 });
+  await expect(save).toBeFocused();
+  await result.getByRole("button", { name: "확인" }).press("Enter");
+  await expect(save).toBeFocused();
+});
+
+test("an unconfirmed online settings response keeps the edited values for a retry", async ({ page }) => {
+  let writes = 0;
+  await page.route("**/api/reader/preferences", route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: serverSettings });
+    if (++writes === 1) return route.fulfill({ status: 200, contentType: "text/html", body: "pending" });
+    return route.fulfill({ json: savedSettings(route.request().postDataJSON()) });
+  });
+  await page.goto("/preferences/");
+  const save = page.getByRole("button", { name: "설정 저장", exact: true });
+  await expect(save).toBeEnabled();
+  const compact = page.getByRole("button", { name: /빠르게/ });
+  await compact.click();
+  await save.click();
+  await expect(page.getByRole("status")).toContainText("반영 여부를 확인하지 못했어요");
+  await expect(compact).toHaveAttribute("aria-pressed", "true");
+  await save.click();
+  await expect(page.getByRole("status")).toContainText("저장했습니다");
+  expect(writes).toBe(2);
+});
+
 test("failed online save retains local input and can be retried", async ({ page }) => {
   let saves = 0;
   await page.route("**/api/reader/preferences", route => {
     if (route.request().method() === "GET") return route.fulfill({ json: serverSettings });
     saves += 1;
-    return route.fulfill({ status: saves === 1 ? 503 : 200, json: {} });
+    return route.fulfill({ status: saves === 1 ? 503 : 200, json: savedSettings(route.request().postDataJSON()) });
   });
   await page.goto("/preferences/");
   await page.locator(".digest-options button").filter({ hasText: "깊게" }).click();
@@ -240,7 +327,7 @@ test("save locks duplicate clicks and restores the action after completion", asy
     if (route.request().method() === "GET") return route.fulfill({ json: serverSettings });
     saves += 1;
     await new Promise<void>(resolve => { release = resolve; });
-    return route.fulfill({ json: {} });
+    return route.fulfill({ json: savedSettings(route.request().postDataJSON()) });
   });
   await page.goto("/preferences/");
   const save = page.getByRole("button", { name: "설정 저장", exact: true });
@@ -274,7 +361,7 @@ test("known device identity survives a later local write failure without fake lo
   await page.route("**/api/reader/preferences", route => {
     if (route.request().method() === "GET") return route.fulfill({ json: serverSettings });
     usedIdentity = route.request().headers()["x-achim-device"];
-    return route.fulfill({ json: {} });
+    return route.fulfill({ json: savedSettings(route.request().postDataJSON()) });
   });
   await page.goto("/preferences/");
   await expect(page.locator(".choice-grid button[aria-pressed=true]")).toHaveCount(10);
@@ -334,7 +421,7 @@ test("online deletion does not claim all data is gone when local cleanup fails",
   let deletes = 0;
   await page.route("**/api/reader/data", route => {
     if (route.request().method() === "DELETE") deletes += 1;
-    return route.fulfill({ json: { deletedPreferences: 1 } });
+    return route.fulfill({ json: deletionReceipt });
   });
   await page.goto("/preferences/");
   await page.evaluate(() => {
@@ -347,6 +434,75 @@ test("online deletion does not claim all data is gone when local cleanup fails",
   await expect(page.getByRole("status")).not.toContainText("모두 삭제했습니다");
   await expect(page.getByRole("button", { name: "전체 데이터 삭제", exact: true })).toBeEnabled();
   expect(deletes).toBe(1);
+});
+
+test("delete needs a final 200 receipt with all four valid counters before clearing this browser", async ({ page }) => {
+  const deviceKey = "achim-gyeol-device-id";
+  await page.goto("/preferences/");
+  await expect(page.getByRole("button", { name: "설정 저장", exact: true })).toBeEnabled();
+  const device = await page.evaluate(key => localStorage.getItem(key), deviceKey);
+  expect(device).toBeTruthy();
+  await page.evaluate(() => {
+    localStorage.setItem("achim-gyeol-saved-editions", '["2026-12-25"]');
+    sessionStorage.setItem("achim-gyeol-archive-return", "navigation");
+  });
+  const remove = page.getByRole("button", { name: "전체 데이터 삭제", exact: true });
+  page.on("dialog", dialog => dialog.accept());
+  for (const pending of [
+    { status: 202, json: deletionReceipt },
+    { status: 200, contentType: "text/html", body: "pending" },
+    { json: { deletedPreferences: 1 } },
+    { json: { ...deletionReceipt, deletedSubscriptions: -1 } },
+    { json: { ...deletionReceipt, deletedFeedback: 0.5 } },
+    { json: { ...deletionReceipt, deletedEvents: "0" } },
+  ]) {
+    await page.route("**/api/reader/data", route => route.fulfill(pending), { times: 1 });
+    await remove.click();
+    await expect(page.getByRole("status")).toContainText("삭제 여부를 확인하지 못했어요");
+    await expect(remove).toBeEnabled();
+    expect(await page.evaluate(key => localStorage.getItem(key), deviceKey)).toBe(device);
+    expect(await page.evaluate(() => localStorage.getItem("achim-gyeol-saved-editions"))).not.toBeNull();
+    expect(await page.evaluate(() => sessionStorage.getItem("achim-gyeol-archive-return"))).toBe("navigation");
+  }
+  await page.route("**/api/reader/data", route => route.fulfill({ json: { ...deletionReceipt, deletedPreferences: 0 } }));
+  await remove.click();
+  await expect(page.getByRole("status")).toContainText("모두 삭제했습니다");
+  await expect(page.getByRole("checkbox", { name: /브리핑 수신/ })).not.toBeChecked();
+  expect(await page.evaluate(key => localStorage.getItem(key), deviceKey)).toBeNull();
+  expect(await page.evaluate(() => sessionStorage.getItem("achim-gyeol-archive-return"))).toBeNull();
+});
+
+test("another tab deleting the device never reuses that identity or discards an unsaved reading edit", async ({ page, context }) => {
+  const second = await context.newPage();
+  await localRequestsOnly(second);
+  const writes: string[] = [];
+  await page.route("**/api/reader/preferences", route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: serverSettings });
+    writes.push(route.request().headers()["x-achim-device"]);
+    return route.fulfill({ json: savedSettings(route.request().postDataJSON()) });
+  });
+  await second.route("**/api/reader/data", route => route.fulfill({ json: deletionReceipt }));
+  await page.goto("/preferences/");
+  const save = page.getByRole("button", { name: "설정 저장", exact: true });
+  await expect(save).toBeEnabled();
+  const original = await page.evaluate(() => localStorage.getItem("achim-gyeol-device-id"));
+  const deep = page.getByRole("button", { name: /깊게/ });
+  await deep.click();
+  await second.goto("/preferences/");
+  second.once("dialog", dialog => dialog.accept());
+  await second.getByRole("button", { name: "전체 데이터 삭제", exact: true }).click();
+  await expect(second.getByRole("status")).toContainText("모두 삭제했습니다");
+  const reconnect = page.getByRole("button", { name: "다시 연결", exact: true });
+  await expect(reconnect).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("achim-gyeol-device-id"))).toBeNull();
+  await reconnect.click();
+  await expect(save).toBeEnabled();
+  await expect(deep).toHaveAttribute("aria-pressed", "true");
+  await save.click();
+  await expect(page.getByRole("status")).toContainText("저장했습니다");
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toBeTruthy();
+  expect(writes[0]).not.toBe(original);
 });
 
 test("an archive request deadline leaves loading and permits retry", async ({ page }) => {

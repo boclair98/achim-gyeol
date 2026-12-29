@@ -39,9 +39,10 @@ export function PushControls({ disabled, onBusy, onSubscriptionChange }: Props) 
     setFeedback("");
     let result: "active" | "inactive" | undefined;
     try {
-      try { deviceHeaders(); } catch { throw new Error("기기 저장소를 허용한 뒤 다시 시도해 주세요."); }
+      let device: Record<string, string>;
+      try { device = deviceHeaders(); } catch { throw new Error("기기 저장소를 허용한 뒤 다시 시도해 주세요."); }
       if (action === "subscribe") {
-        const endpoint = await register(issue === "renew" && !!registered);
+        const endpoint = await register(issue === "renew" && !!registered, device);
         result = "active";
         onSubscriptionChange(true);
         try {
@@ -51,7 +52,7 @@ export function PushControls({ disabled, onBusy, onSubscriptionChange }: Props) 
       } else if (action === "test") {
         const subscription = await (await browserReady()).pushManager.getSubscription();
         if (!subscription) throw new Error("연결된 기기를 찾지 못했어요. 다시 등록해 주세요.");
-        const receipt = await pushRequest("test", "POST", { endpoint: subscription.endpoint });
+        const receipt = await pushRequest("test", "POST", { endpoint: subscription.endpoint }, device);
         if (receipt?.delivered !== true) throw new Error("테스트 요청이 전달되지 않았어요. 기기 권한과 등록 상태를 확인해 주세요.");
         result = "active";
         setFeedback("테스트 알림을 보냈어요. 이 기기의 알림 센터를 확인해 주세요.");
@@ -59,7 +60,7 @@ export function PushControls({ disabled, onBusy, onSubscriptionChange }: Props) 
         const subscription = await (await browserReady()).pushManager.getSubscription();
         const endpoint = subscription?.endpoint || savedEndpoint();
         if (!endpoint) throw new Error("기기의 연결 정보를 확인하지 못했어요. 새로고침 후 다시 시도해 주세요.");
-        await pushRequest("subscriptions", "DELETE", { endpoint });
+        await pushRequest("subscriptions", "DELETE", { endpoint }, device);
         result = "inactive";
         onSubscriptionChange(false);
         try {
@@ -94,7 +95,7 @@ export function PushControls({ disabled, onBusy, onSubscriptionChange }: Props) 
           {issue === "blocked" && <p>{permissionHelp()}</p>}
           {issue === "renew" && <p>이 기기의 알림 연결이 끊어졌어요. 받으려면 다시 등록해 주세요.</p>}
           {status === "unknown" && <p>연결 상태를 확인할 수 없어요. 인터넷 연결과 브라우저 설정을 확인해 주세요.</p>}
-          {status === "inactive" && !issue && <p>등록을 누른 뒤 브라우저에서 알림을 허용해 주세요.</p>}
+          {status === "inactive" && !issue && <p>무료 알림 받기를 누른 뒤 브라우저에서 알림을 허용해 주세요.</p>}
           <div className={styles.controls}>
             {issue === "blocked" || status === "unknown"
               ? <button type="button" disabled={locked} onClick={async () => {
@@ -113,7 +114,7 @@ export function PushControls({ disabled, onBusy, onSubscriptionChange }: Props) 
   </section>;
 }
 
-async function register(renew: boolean) {
+async function register(renew: boolean, device: Record<string, string>) {
   if (Notification.permission !== "granted" && await Notification.requestPermission() !== "granted") {
     throw new Error("알림 권한을 받지 못했어요. 브라우저에서 허용한 후 다시 등록해 주세요.");
   }
@@ -133,7 +134,7 @@ async function register(renew: boolean) {
   const receipt = await pushRequest("subscriptions", "POST", {
     endpoint: subscription.endpoint, keys: subscription.toJSON().keys,
     timezone: "Asia/Seoul", deliveryHour: 7, deliveryMinute: 30,
-  });
+  }, device);
   if (receipt?.subscribed !== true) throw new Error("등록 결과를 확인하지 못했어요. 이 기기의 등록 상태를 다시 확인해 주세요.");
   return subscription.endpoint;
 }

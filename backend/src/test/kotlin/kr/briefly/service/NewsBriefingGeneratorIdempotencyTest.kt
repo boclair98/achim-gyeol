@@ -7,6 +7,7 @@ import kr.briefly.repository.BriefingEditionRepository
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
+import org.springframework.transaction.support.TransactionOperations
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.mockingDetails
@@ -20,7 +21,7 @@ class NewsBriefingGeneratorIdempotencyTest {
         val provider = mock(NewsProvider::class.java)
         val summarizer = mock(AiSummarizer::class.java)
         val repository = mock(BriefingEditionRepository::class.java)
-        val generator = NewsBriefingGenerator(listOf(provider), summarizer, null, ArticleClusterer(), QualityGate(), BriefingCoveragePolicy(1, 1), repository)
+        val generator = NewsBriefingGenerator(listOf(provider), summarizer, null, ArticleClusterer(), QualityGate(), BriefingCoveragePolicy(1, 1), repository, TransactionOperations.withoutTransaction())
 
         val result = generator.generate(date, force = true)
 
@@ -37,7 +38,8 @@ class NewsBriefingGeneratorIdempotencyTest {
         val repository = mock(BriefingEditionRepository::class.java)
         val notice = BriefingEdition(date, "수집 지연 안내", pipelineGenerated = true, editorialState = EditorialState.AUTO_APPROVED)
         `when`(repository.findByBriefingDate(date)).thenReturn(notice)
-        val generator = NewsBriefingGenerator(listOf(provider), summarizer, null, ArticleClusterer(), QualityGate(), BriefingCoveragePolicy(1, 1), repository)
+        `when`(repository.findForEditingByDate(date)).thenReturn(notice)
+        val generator = NewsBriefingGenerator(listOf(provider), summarizer, null, ArticleClusterer(), QualityGate(), BriefingCoveragePolicy(1, 1), repository, TransactionOperations.withoutTransaction())
 
         val result = generator.generate(date, force = false)
 
@@ -57,7 +59,8 @@ class NewsBriefingGeneratorIdempotencyTest {
         val edition = BriefingEdition(date, "이미 생성된 브리핑", pipelineGenerated = true)
         edition.addStory(NewsStory(Category.ECONOMY, "기존 뉴스", "기존 요약", whyItMatters = "기존 의미", verificationStatus = VerificationStatus.VERIFIED, qualityScore = 90, displayOrder = 1))
         `when`(repository.findByBriefingDate(date)).thenReturn(edition)
-        val generator = NewsBriefingGenerator(listOf(provider), summarizer, null, ArticleClusterer(), QualityGate(), BriefingCoveragePolicy(1, 1), repository)
+        `when`(repository.findForEditingByDate(date)).thenReturn(edition)
+        val generator = NewsBriefingGenerator(listOf(provider), summarizer, null, ArticleClusterer(), QualityGate(), BriefingCoveragePolicy(1, 1), repository, TransactionOperations.withoutTransaction())
 
         val result = generator.generate(date)
 
@@ -75,7 +78,8 @@ class NewsBriefingGeneratorIdempotencyTest {
         val edition = BriefingEdition(date, "기존 브리핑", pipelineGenerated = true)
         edition.addStory(NewsStory(Category.POLICY, "기존 뉴스", "기존 요약", whyItMatters = "기존 의미", verificationStatus = VerificationStatus.VERIFIED, qualityScore = 90, displayOrder = 1))
         `when`(repository.findByBriefingDate(date)).thenReturn(edition)
-        val generator = NewsBriefingGenerator(listOf(provider), summarizer, null, ArticleClusterer(), QualityGate(), BriefingCoveragePolicy(1, 1), repository)
+        `when`(repository.findForEditingByDate(date)).thenReturn(edition)
+        val generator = NewsBriefingGenerator(listOf(provider), summarizer, null, ArticleClusterer(), QualityGate(), BriefingCoveragePolicy(1, 1), repository, TransactionOperations.withoutTransaction())
 
         assertThatThrownBy { generator.generate(date, force = true) }
             .isInstanceOf(IllegalStateException::class.java)

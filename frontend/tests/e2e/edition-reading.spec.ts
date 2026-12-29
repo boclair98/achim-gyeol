@@ -33,6 +33,55 @@ for (const route of routes) {
   const prefix = delivery ? "#received-story-" : "#list-story-";
   const rows = delivery ? "[data-received-story]" : "[data-list-story]";
   const label = delivery ? "뉴스 목록" : "기사 목록";
+
+  for (const moved of [false, true]) {
+    const outcome = moved ? "독자가 움직인 자리를 되돌리지 않는다" : "돌아온 기사 위치를 지킨다";
+    test(route + " 첫 사진이 늦게 실패해도 " + outcome, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.clock.install();
+      const photo = "https://images.example.org/photos/2026/12/lead.jpg";
+      const stories = example.stories.map((s, i) => i ? s : { ...s, imageUrl: photo, imagePublisher: "사진 제공처" });
+      let release!: () => void;
+      const waiting = new Promise<void>(resolve => { release = resolve; });
+      await page.route(photo, async asset => {
+        await waiting;
+        await asset.fulfill({ status: 404 });
+      });
+      await page.route("**/api/**", api => api.request().method() === "GET"
+        ? api.fulfill({ json: { ...example, stories } }) : api.fulfill({ status: 204 }));
+      await page.goto(route + "?date=" + date, { waitUntil: "domcontentloaded" });
+      // Keep room below this link to scroll past it even after the image collapses.
+      const item = page.locator(rows).nth(2);
+      const image = page.locator(rows).first().locator("img");
+      await expect(image).toHaveCount(1);
+      await page.evaluate(() => document.fonts.ready);
+      await item.evaluate(a => a.scrollIntoView({ block: "center", behavior: "instant" }));
+      const position = () => item.evaluate(a => Math.round(a.getBoundingClientRect().top));
+      const origin = await position();
+      const distance = async () => Math.abs(await position() - origin);
+      await item.press("Enter");
+      await expect(page.getByRole("article")).toBeFocused();
+      await page.goBack({ waitUntil: "commit" });
+      await expect(item).toBeFocused();
+      await expect.poll(distance).toBeLessThanOrEqual(3);
+      await page.clock.fastForward(2500);
+      if (moved) {
+        await item.dispatchEvent("wheel", { deltaY: 80 });
+        await page.evaluate(() => window.scrollBy({ top: 80, behavior: "instant" }));
+        expect(await position()).toBeLessThan(origin - 50);
+      }
+      release();
+      await expect(image).toHaveCount(0);
+      await expect(item).toBeFocused();
+      if (moved) {
+        await page.clock.runFor(100);
+        expect(await position()).toBeLessThan(origin - 50);
+      } else {
+        await expect.poll(distance, { timeout: 1500 }).toBeLessThanOrEqual(3);
+      }
+    });
+  }
+
   test(route + " 한글 본문은 실제 SUIT로 표시하고 글자 크기를 바꿔도 자간과 행간을 지킨다", async ({ page }) => {
     await page.route("**/api/briefings/**", r => r.fulfill({ json: example }));
     await page.goto(route + "?date=" + date);

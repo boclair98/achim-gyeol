@@ -1,8 +1,8 @@
-import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/page-metadata";
 import { SiteFooter, SiteHeader } from "@/components/SiteChrome";
 import "../reader-system.css";
 
-export const metadata: Metadata = { title: "이용약관 | 아침결", description: "아침결 뉴스 브리핑 서비스 이용약관" };
+export const metadata = pageMetadata("이용약관", "아침결 뉴스 브리핑 서비스 이용약관", "/terms/");
 
 export default function TermsPage() {
   return <main className="enterprise-shell reader-system"><SiteHeader context="무료 알림 받기" /><article className="legal-document"><header><span>서비스 이용 안내</span><h1>서비스 이용약관</h1><p>시행일 · 2026년 8월 15일</p></header><div className="legal-notice"><strong>운영자 안내</strong><p>아침결은 GitHub 사용자 boclair98이 운영하는 무료 공개 베타 서비스입니다. 문의와 권리 침해 신고는 <a href="https://github.com/boclair98/achim-gyeol/issues">GitHub 문의 창구</a>에서 접수합니다. 현재 유료 결제와 후원 기능은 제공하지 않습니다.</p></div>

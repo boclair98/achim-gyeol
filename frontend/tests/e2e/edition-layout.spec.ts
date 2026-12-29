@@ -11,8 +11,8 @@ const imageUrl = "https://images.example.org/photos/2026/12/stock-market.jpg";
 const detail = "전환 중 장애에 대비해 복구 절차를 마련하고 금융권 합동 모의훈련도 실시할 예정이다.";
 const unconfirmed = "개인정보가 유출된 고객에게는 개별 통지를 마쳤다.";
 const sources = [{ publisher: "가", url: "https://a.example/1" }, { publisher: "나", url: "https://b.example/1" }];
-async function load(page: Page, path: string) {
-  const stories = titles.map((title, index) => ({
+async function load(page: Page, path: string, headlines = titles) {
+  const stories = headlines.map((title, index) => ({
     id: ids[index], title, category: ["국제", "테크", "금융"][index],
     summary: title + ". " + ["", detail, unconfirmed][index],
     verificationStatus: index ? "VERIFIED" : "DEVELOPING", whyItMatters: "", imageUrl,
@@ -30,6 +30,74 @@ async function load(page: Page, path: string) {
     : route.fulfill({ status: 204 }));
   await page.goto(path);
 }
+
+test("발행일 아래에서 다음 정기 알림을 한 번만 안내하고 세 번째 제목을 유지한다", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-29T08:00:00+09:00"));
+  await load(page, "/");
+  const schedule = page.locator(".issue-slot");
+  await expect(schedule).toHaveCount(1);
+  await expect(schedule).toContainText("12월 30일 수요일 오전 7시 30분");
+  const third = page.getByRole("heading", { name: titles[2] });
+  const first = page.getByRole("heading", { name: titles[0] });
+  await expect(third).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  for (const [width, height] of [[360, 800], [390, 844], [768, 1024], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    const slot = (await schedule.boundingBox())!;
+    expect(slot.y + slot.height).toBeLessThan((await first.boundingBox())!.y);
+    await expect(third).toBeInViewport({ ratio: 1 });
+  }
+});
+
+test("한 장의 사진이 모바일 첫 화면의 세 번째 제목을 밀어내지 않는다", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date("2026-12-29T08:00:00+09:00"));
+  await load(page, "/");
+  const first = page.getByRole("heading", { name: titles[0] });
+  const third = page.getByRole("heading", { name: titles[2] });
+  await expect(first).toBeVisible();
+  await page.locator(".front-story img").evaluateAll(photos =>
+    Promise.all(photos.map(photo => (photo as HTMLImageElement).decode())));
+  await page.evaluate(() => document.fonts.ready);
+  for (const [width, height] of [[390, 844], [360, 800]]) {
+    await page.setViewportSize({ width, height });
+    await expect.soft(third).toBeInViewport({ ratio: 1, timeout: 1800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    expect((await first.boundingBox())!.width).toBeGreaterThan(width * .83);
+    await expect(page.getByText("사진 사진 제공처", { exact: true }).first()).toBeVisible();
+  }
+});
+
+test("홈 세 번째 기사에서 전체판, 알림 순서로 화면을 읽고 키보드로 이동한다", async ({ page, browserName, isMobile }) => {
+  await page.clock.setFixedTime(new Date("2026-12-29T08:00:00+09:00"));
+  await load(page, "/");
+  const third = page.locator(".front-story").nth(2);
+  const all = page.getByRole("link", { name: /전체 뉴스 읽기/ });
+  const reminder = page.locator(".morning-reminder");
+  await expect(third).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  expect(await page.locator("#archive a").evaluateAll(links => links.map(a => [
+    a.className, (a as HTMLAnchorElement).tabIndex,
+  ]))).toEqual([["front-story", 0], ["front-story", 0], ["front-story", 0], ["all-news-link", 0]]);
+  for (const [width, height] of [[360, 800], [390, 844], [768, 1024], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    const end = (await third.boundingBox())!;
+    const action = (await all.boundingBox())!;
+    expect.soft(action.y).toBeGreaterThanOrEqual(end.y + end.height - 1);
+    expect.soft(action.height).toBeGreaterThanOrEqual(44);
+    expect.soft(action.y + action.height).toBeLessThanOrEqual((await reminder.boundingBox())!.y + 1);
+    // Mobile WebKit in this profile tabs between form controls only.
+    // Keep native links in reading order and check keyboard activation below.
+    if (browserName === "webkit" && isMobile) await all.focus();
+    else {
+      await third.focus();
+      await page.keyboard.press("Tab");
+    }
+    await expect(all).toBeFocused();
+  }
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/briefing\/?\?date=2026-12-29$/);
+});
 
 test("홈 첫 화면에서 전체 목록에 접근하고 넓은 지면에는 두 매체가 뒷받침한 후속 문장만 싣는다", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -112,4 +180,34 @@ test("저장소 차단 시에도 제목만 보기로 읽다가 목록에 돌아�
   await page.getByRole("link", { name: "뉴스 목록", exact: true }).click();
   await expect(story).toBeFocused();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
+});
+
+test("홈을 열 때 이미 표시한 홈을 미리 불러오지 않고 같은 판을 한 번만 요청한다", async ({ page }) => {
+  const documents: string[] = [];
+  page.on("request", request => {
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith("/__next.") || pathname.startsWith("/api/briefings/")) documents.push(pathname);
+  });
+  await page.clock.setFixedTime(new Date("2026-12-29T08:00:00+09:00"));
+  await load(page, "/");
+  await expect(page.getByRole("heading", { name: titles[2] })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  expect(documents).toEqual(["/api/briefings/today"]);
+});
+
+test("브라우저 도구 모음이 있는 짧은 화면에서 세 번째 제목을 끝까지 읽는다", async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 659 });
+  await page.clock.setFixedTime(new Date("2026-12-29T08:00:00+09:00"));
+  // 12월 30일 공개판의 제목 길이와 한글 줄바꿈을 사용한다.
+  const headlines = [
+    "경기와 강원 일부 지역에는 한파특보가 내려져 있다.",
+    "11월 은행 가계대출 금리 상승…예대금리차도 확대",
+    "청와대, 주요 정보통신 기반시설 시스템 전환 2031년으로 단축",
+  ];
+  await load(page, "/", headlines);
+  const last = page.getByRole("heading", { name: headlines[2] });
+  await last.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  await expect(last).toBeInViewport({ ratio: 1, timeout: 1800 });
+  expect(await last.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(19);
 });

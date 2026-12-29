@@ -17,6 +17,7 @@ import kr.briefly.repository.StoryFeedbackRepository
 import org.assertj.core.api.Assertions.assertThat
 import org.hibernate.cfg.Configuration
 import org.junit.jupiter.api.Test
+import org.springframework.transaction.support.TransactionOperations
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import tools.jackson.module.kotlin.jacksonObjectMapper
@@ -77,9 +78,10 @@ class EditorialSourceOrderTest {
         val edition = BriefingEdition(date, "")
         val repo = mock(BriefingEditionRepository::class.java)
         `when`(repo.findByBriefingDate(date)).thenReturn(edition)
+        `when`(repo.findForEditingByDate(date)).thenReturn(edition)
         val policy = BriefingCoveragePolicy(10, 5, "SPORTS,ESPORTS")
         val result = NewsBriefingGenerator(
-            listOf(provider), summarizer, null, ArticleClusterer(), QualityGate(), policy, repo,
+            listOf(provider), summarizer, null, ArticleClusterer(), QualityGate(), policy, repo, TransactionOperations.withoutTransaction(),
         ).generate(date, force = true)
         assertThat(result.deliveryReady).isTrue()
         assertThat(result.publishedStories).isOne()

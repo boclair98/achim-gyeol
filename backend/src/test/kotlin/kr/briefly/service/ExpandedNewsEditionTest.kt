@@ -13,6 +13,7 @@ import kr.briefly.integration.NewsProvider
 import kr.briefly.repository.BriefingEditionRepository
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.springframework.transaction.support.TransactionOperations
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import java.time.LocalDate
@@ -75,6 +76,7 @@ class ExpandedNewsEditionTest {
         val edition = BriefingEdition(date, "")
         val repository = mock(BriefingEditionRepository::class.java)
         `when`(repository.findByBriefingDate(date)).thenReturn(edition)
+        `when`(repository.findForEditingByDate(date)).thenReturn(edition)
         val previousDay = date.minusDays(1).atTime(14, 0).atOffset(ZoneOffset.ofHours(9))
         fun articles(titles: List<String>, sources: Int) = titles.flatMap { title ->
             (1..sources).map { index ->
@@ -120,7 +122,7 @@ class ExpandedNewsEditionTest {
         }
         val generator = NewsBriefingGenerator(
             listOf(provider), summarizer, editor, ArticleClusterer(), QualityGate(),
-            BriefingCoveragePolicy(10, 5, "SPORTS,ESPORTS"), repository,
+            BriefingCoveragePolicy(10, 5, "SPORTS,ESPORTS"), repository, TransactionOperations.withoutTransaction(),
         )
         return Triple(generator.generate(date, force = true), edition, calls.get())
     }

@@ -14,6 +14,7 @@ import kr.briefly.integration.NewsProvider
 import kr.briefly.repository.BriefingEditionRepository
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.springframework.transaction.support.TransactionOperations
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import java.time.LocalDate
@@ -299,6 +300,19 @@ class EditorialEvidenceTest {
     }
 
     @Test
+    fun `미확인 제목을 바꿀 때 앞 문장에 기대는 후보는 건너뛴다`() {
+        val input = summary()
+        val indirect = AiFact("이번 인하는 대출 금리에도 영향을 준다.", listOf("S1", "S2"))
+        val reports = reports().mapIndexed { i, report ->
+            if (i == 0) report else report.copy(description = "금융통화위원회가 금리를 내렸다.")
+        }
+        val (_, issue, _) = generate(reports, input.copy(keyFacts = listOf(input.keyFacts.first(), indirect, input.keyFacts.last())))
+        assertThat(issue.stories.single().title).isEqualTo("한국은행이 기준금리 인하를 발표했다.")
+        assertThat(issue.stories.single().oneLineSummary).isEqualTo("한국은행이 기준금리 인하를 발표했다.")
+        assertThat(issue.stories.single().claims.map { it.statement }).contains(indirect.statement)
+    }
+
+    @Test
     fun `근거가 덜 확인된 수치는 표시를 낮추되 발행과 실제 원문은 보존한다`() {
         val reports = listOf(
             article("https://a.example/a", "한국은행 기준금리 인하", "조정 폭은 0.25%p다."),
@@ -428,6 +442,7 @@ class EditorialEvidenceTest {
         val edition = BriefingEdition(date, "")
         val repository = mock(BriefingEditionRepository::class.java)
         `when`(repository.findByBriefingDate(date)).thenReturn(edition)
+        `when`(repository.findForEditingByDate(date)).thenReturn(edition)
         val provider = object : NewsProvider {
             override fun search(query: String, display: Int, start: Int) =
                 if (query == "한국은행 금리" && start == 1) reports else emptyList()
@@ -445,7 +460,7 @@ class EditorialEvidenceTest {
         }
         val result = NewsBriefingGenerator(
             listOf(provider), summarizer, reviewer, ArticleClusterer(), QualityGate(),
-            BriefingCoveragePolicy(10, 5, "SPORTS,ESPORTS"), repository,
+            BriefingCoveragePolicy(10, 5, "SPORTS,ESPORTS"), repository, TransactionOperations.withoutTransaction(),
         ).generate(date, force = true)
         return Triple(result, edition, reviewedCandidates)
     }

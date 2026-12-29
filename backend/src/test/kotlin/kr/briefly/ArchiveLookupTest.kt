@@ -20,6 +20,7 @@ import kr.briefly.domain.VerificationStatus
 import kr.briefly.service.BriefingCoveragePolicy
 import kr.briefly.service.BriefingService
 import kr.briefly.service.FIGURE_CAUTION
+import kr.briefly.service.FIGURE_DETAIL_SUFFIX
 import kr.briefly.service.replaceStories
 import kr.briefly.web.ApiExceptionHandler
 import kr.briefly.web.ArticleHeadController
@@ -279,6 +280,64 @@ class ArchiveLookupTest @Autowired constructor(
 
     @Test
     @Transactional
+    fun `맥락 없는 뒷문장은 독립된 공개 주제로 찾고 날짜 검토는 해당 문장에만 연결한다`() {
+        val date = LocalDate.of(2025, 12, 30)
+        val issue = addEdition(date, empty = true)
+        fun reviewed(order: Int, first: String, next: String, indexes: String, checks: String) =
+            sample(next, order).apply {
+                verificationStatus = VerificationStatus.DEVELOPING
+                summary = "$first $next"
+                oneLineSummary = next
+                uncertainty = checks + FIGURE_DETAIL_SUFFIX
+                addSource(NewsSource("첫 매체", "https://a.example/story", OffsetDateTime.now()))
+                addSource(NewsSource("둘째 매체", "https://b.example/story", OffsetDateTime.now()))
+                addClaim(NewsClaim(first, indexes, 1))
+                addClaim(NewsClaim(next, "0,1", 2))
+            }
+        val pf = reviewed(
+            1, "금융당국이 부동산 PF 규제 완화를 2027년 6월까지 연장한다.",
+            "이번 연장은 사업장 정리·재구조화와 신규 자금 공급을 계속 지원하기 위한 조치다.", "0",
+            "제목(6월), 첫 문장(2027년 06월 · 2027년 · 6월), 본문 1번째 문장(2027년 06월 · 2027년 · 6월)",
+        )
+        val summit = reviewed(
+            2, "한일 정상이 1월 8일 일본 온천에서 회담을 추진하고 있다.",
+            "양 정상은 지난해 10월 경주 아시아태평양경제협력체 정상회의를 계기로 처음 회담한 뒤 셔틀 외교를 이어왔다.", "",
+            "1월 회담의 개최는 아직 확정되지 않았다. 본문 1번째 문장(1월 08일 · 1월 · 8일)",
+        )
+        issue.addStory(pf)
+        issue.addStory(summit)
+        em.flush()
+        em.clear()
+        val label = "부동산 PF 규제 완화, 연장 기한 확인 중"
+        val meeting = "한일 정상회담, 일정 확인 중"
+        mvc.perform(get("/api/briefings/$date"))
+            .andExpect(jsonPath("$.coreStoryIds.length()").value(0))
+            .andExpect(jsonPath("$.stories[0].title").value(label))
+            .andExpect(jsonPath("$.stories[0].oneLineSummary").value(""))
+            .andExpect(jsonPath("$.stories[0].claims[0].reviewFigures.length()").value(1))
+            .andExpect(jsonPath("$.stories[0].claims[0].reviewFigures[0]").value("2027년 6월"))
+            .andExpect(jsonPath("$.stories[0].claims[0].sources.length()").value(1))
+            .andExpect(jsonPath("$.stories[0].claims[1].reviewFigures").isEmpty())
+            .andExpect(jsonPath("$.stories[0].claims[1].sources.length()").value(2))
+            .andExpect(jsonPath("$.stories[1].title").value(meeting))
+            .andExpect(jsonPath("$.stories[1].claims[0].reviewFigures.length()").value(1))
+            .andExpect(jsonPath("$.stories[1].claims[0].reviewFigures[0]").value("1월 8일"))
+            .andExpect(jsonPath("$.stories[1].claims[0].sources.length()").value(0))
+        mvc.perform(get("/api/briefings"))
+            .andExpect(jsonPath("$[0].headlines[0]").value(label))
+            .andExpect(jsonPath("$[0].headlines[1]").value(meeting))
+        val url = "/api/briefings/search"
+        for ((term, expected) in listOf("부동산pf" to label, "한일 정상" to meeting)) {
+            mvc.perform(get(url).param("q", term)).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].title").value(expected))
+        }
+        for (hidden in listOf("이번 연장은", "2027년 6월", "양 정상은", "1월 8일")) {
+            mvc.perform(get(url).param("q", hidden)).andExpect(jsonPath("$.items.length()").value(0))
+        }
+    }
+
+    @Test
+    @Transactional
     fun `구판의 대체 제목을 통째로 찾아도 숨긴 수치와 다른 후보는 결과와 다음 쪽에 끼지 않는다`() {
         val date = LocalDate.of(2026, 12, 25)
         val issue = addEdition(date, empty = true)
@@ -426,6 +485,9 @@ class ArchiveLookupTest @Autowired constructor(
             assertThat(savedDetails()).containsExactly("단위 확인")
             mvc.perform(report(ids.first(), "다른 지점 확인").header("X-Achim-Device", device)).andExpect(status().isNoContent)
             mvc.perform(report(ids.first(), "가".repeat(601)).header("X-Achim-Device", device)).andExpect(status().isBadRequest)
+            mvc.perform(report(ids.first(), "  ").header("X-Achim-Device", device)).andExpect(status().isBadRequest)
+            mvc.perform(report(ids.first(), "").content("""{"type":"INCORRECT"}""").header("X-Achim-Device", device))
+                .andExpect(status().isBadRequest)
             mvc.perform(report(ids.first(), "기기 없음")).andExpect(status().isUnauthorized)
             mvc.perform(report(ids.last(), "비공개").header("X-Achim-Device", device)).andExpect(status().isNotFound)
             assertThat(savedDetails()).containsExactly("단위 확인", "다른 지점 확인")

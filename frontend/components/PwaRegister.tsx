@@ -9,15 +9,10 @@ export function PwaRegister() {
     const path = window.location.pathname.replace(/\/$/, "");
     if (path === `${basePath}/prototype` || path === `${basePath}/briefing/delivery/preview`) return;
     if ("serviceWorker" in navigator) {
-      const hadController = Boolean(navigator.serviceWorker.controller);
-      let refreshing = false;
-      navigator.serviceWorker.register(`${basePath}/sw.js?v=16`, { updateViaCache: "none" })
+      // Leave the update lifecycle to the browser. Never reload in the
+      // middle of a report or settings edit on controllerchange.
+      navigator.serviceWorker.register(`${basePath}/sw.js?v=17`, { updateViaCache: "none" })
         .catch(() => undefined);
-      const updatePage = () => {
-        if (hadController && !refreshing) { refreshing = true; window.location.reload(); }
-      };
-      navigator.serviceWorker.addEventListener("controllerchange", updatePage);
-      window.addEventListener("pagehide", () => navigator.serviceWorker.removeEventListener("controllerchange", updatePage), { once: true });
     }
     const donationSelectors = [
       "[data-coders-donation]", "[data-donation-widget]", "#coders-donation", "#donation-widget",

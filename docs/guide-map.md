@@ -34,6 +34,20 @@
 - [스킬 목록](https://github.com/reason-machines/ai-agent-skills/blob/HEAD/skills/awesome-agent-skills/SKILL.md)과 [기능 출시 가이드](https://github.com/newmindsgroup/ai-agent-skills-library/blob/HEAD/dist/skills/saas-mvp-launcher/SKILL.md)는 새 도구를 설치하기 전에 독자에게 필요한 기능인지 판단하는 데 참고했다. [에이전트 지침 작성법](https://dev.to/koansak/how-to-write-agentsmd-and-claudemd-for-your-team-2026-1ca5)에 따라 공통 작업 순서는 한 곳에 두고 분야별 문서를 연결한다.
 - [프런트엔드 테스트 지침](https://github.com/practicajs/the-frontend-testing-skill)을 참고해 재현 조건과 기대 결과를 먼저 작성하고 실패 원인을 검토한 뒤 수정한다. [배포 점검](https://github.com/tarunccet/pm-skills/blob/HEAD/pm-vibe-coding/skills/deploy-checklist/SKILL.md)과 [출시 점검](https://github.com/dangogit/ncode-saas-toolkit/blob/HEAD/plugins/ncode-saas-toolkit/skills/ncode-shipping-checklist/SKILL.md)에서 기존 서비스에 해당하는 환경 분리, 비밀값, 오류 복구를 골라 적용했다.
 
+## 2026년 12월 30일 · 읽기와 운영에 적용한 일곱 분야
+
+공통 자료의 분류에 따라 현재 동작과 맞닿는 항목을 골랐다. 적용의 근거는 이 저장소의 코드와 재현 결과다. 예시 계정과 설치 절차, 다른 프로젝트의 설정은 가져오지 않았다.
+
+| 분야 | 이번에 적용한 조건 | 확인할 위치 |
+| --- | --- | --- |
+| 한국어 화면과 접근성 | 제목 세 건, 긴 글자와 확대, 초점 복귀와 용어 구분 | [홈](../frontend/components/BriefingApp.tsx) · [기사](../frontend/components/ArticleBody.tsx) |
+| 프런트엔드 | 첫 진입과 재방문, 날짜 고정, 저장 시각, 이전 창과 새 캐시의 공존 | [발행본](../frontend/lib/use-received-edition.ts) · [워커](../frontend/public/sw.js) |
+| 서버와 데이터 | 전체 제목 조회, 동시 신고, 수치 대조와 발행본 잠금 | [조회](../backend/src/main/kotlin/kr/briefly/service/BriefingService.kt) · [저장](../backend/src/main/kotlin/kr/briefly/service/NewsBriefingGenerator.kt) |
+| 배포와 복구 | 중복 배포 방지, 같은 프로젝트와 공개 경로로 검증 | [배포](../DEPLOY.md) · [사고 대응](INCIDENT_RESPONSE.md) |
+| 권한과 개인정보 | 기기 변경 후 이전 응답 차단, 관리자 연결 종료와 실제 작업 확인 | [설정](../frontend/components/PreferenceCenter.tsx) · [편집실](../frontend/components/OperationsConsole.tsx) |
+| 테스트와 성능 | 문제를 재현한 뒤 수정, 시간 경계와 중복 시도, 확대와 오프라인 확인 | [브라우저](../frontend/tests/e2e/edition-recovery.spec.ts) · [발행 검증](../backend/src/test/kotlin/kr/briefly/DeliveryIntegrityTest.kt) |
+| 작업 절차와 기록 | 보존할 계약과 완료 기준, 검증 환경과 한계를 분리 | [기능](../FEATURES.md) · [회귀 검사](reader-quality.md) |
+
 ## 2026년 12월 29일 로컬 확인
 
 - 수정 전에 발행일·첫 문장의 음수 자간, 신고 실패 후 입력란에서 빠진 오류 설명, 다른 기사 신고 시 사라지는 키보드 초점을 검사로 재현했다. 수정 후 두 뉴스 경로에서 글자 크기 세 단계와 신고 양식 동작을 확인했다.

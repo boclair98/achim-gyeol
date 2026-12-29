@@ -77,7 +77,7 @@ test("choose a single topic from all ten without losing digest size or notificat
       categories: "정책,경제,금융,사회,국제,테크,생활,문화,스포츠,e스포츠", digestSize: "deep", consent: false,
     } });
     writes.push(route.request().postDataJSON());
-    return route.fulfill({ json: {} });
+    return route.fulfill({ json: { categories: "사회", digestSize: "deep", consent: false } });
   });
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto("/preferences/");
@@ -105,5 +105,5 @@ test("choose a single topic from all ten without losing digest size or notificat
   expect(writes).toEqual([]);
   await save.press("Enter");
   await expect(reading.getByRole("status")).toContainText("저장했습니다");
-  expect(writes).toEqual([{ categories: ["사회"], digestSize: "deep", consent: false }]);
+  expect(writes).toEqual([{ categories: ["사회"], digestSize: "deep" }]);
 });

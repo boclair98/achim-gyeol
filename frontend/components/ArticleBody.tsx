@@ -1,24 +1,57 @@
-import { useMemo, useState, type Ref } from "react";
+import { useId, useState, type Ref } from "react";
 import { ArrowUpRight, BookOpenCheck } from "lucide-react";
 import type { Story } from "@/lib/briefing";
-import type { ReadingSettings } from "@/lib/daily-letter";
-import { composeFullArticle } from "@/lib/received-reading";
+import { figureKind, type ReadingSettings } from "@/lib/daily-letter";
+import { articleEvidence, composeFullArticle } from "@/lib/received-reading";
 import { editionNote } from "@/lib/newsletter/edition-notes";
 import { articleImage, ClaimDetails, EditionContext, linkedClaims, PreviousCoverage, ReadingGuide, readingExample, SourcePublication } from "./StoryNotes";
 import styles from "./ArticleBody.module.css";
 
-export function ArticleBody({ story, date, depth, evidenceLabel, checkRef }: {
-  story: Story; date?: string; depth: ReadingSettings["digestSize"]; evidenceLabel: string; checkRef?: Ref<HTMLElement>;
+export function prepareArticle(story: Story) {
+  const article = composeFullArticle(story);
+  const evidence = articleEvidence(story);
+  const claims = linkedClaims(story, evidence);
+  // A review can apply even without a linked source. Index by the complete
+  // sentence, never by the position in the shorter list of linked claims.
+  const reviews = new Map<string, string[]>();
+  if (!story.corrections?.length) {
+    for (const claim of evidence) {
+      if (!claim.reviewFigures?.length) continue;
+      const line = claim.statement.trim();
+      reviews.set(line, [...new Set([...(reviews.get(line) ?? []), ...claim.reviewFigures])]);
+    }
+  }
+
+  // A verified sentence can also be the fallback headline of an old issue.
+  // Keep its original citation in reach, without repeating it as a paragraph.
+  const title = story.title.trim();
+  const eligible = article.body.length > 1 && article.body.includes(title)
+    && !story.corrections?.length && !reviews.has(title) && !/\d|한도|상한|이상|이하|다만|제외|조건|예외/u.test(title)
+    && (story.verificationStatus === "VERIFIED" || story.verificationStatus === "DEVELOPING");
+  const titleReference = eligible
+    ? claims.findIndex(claim => claim.text === title && new Set(claim.sources.map(link => link.href)).size >= 2)
+    : -1;
+  const body = titleReference < 0 ? article.body : article.body.filter(line => line !== title);
+  return { ...article, body, claims, titleReference, reviews };
+}
+
+export function ArticleBody({ story, article, date, depth, evidenceLabel, checkRef }: {
+  story: Story; article: ReturnType<typeof prepareArticle>; date?: string;
+  depth: ReadingSettings["digestSize"]; evidenceLabel: string; checkRef?: Ref<HTMLElement>;
 }) {
-  const { body, explanation, background, impact, watch, cautions, supplemental, extra } = useMemo(() => composeFullArticle(story), [story]);
-  const claims = useMemo(() => linkedClaims(story), [story]);
+  const { body, explanation, background, impact, watch, cautions, supplemental, extra, claims, titleReference, reviews } = article;
+  const checkId = useId();
   const [failedImage, setFailedImage] = useState<string>();
   const [showFull, setFull] = useState(depth !== "compact");
   const image = articleImage(story);
   const note = editionNote(story, date);
   const conflict = story.verificationStatus === "CONFLICTING";
-  const notices = !cautions.length && conflict
-    ? ["출처가 서로 다르게 전한 부분이 있어요. 아래 원문을 함께 확인해 주세요."] : cautions;
+  const notices = [...cautions];
+  if (!cautions.length && conflict) notices.push("출처가 서로 다르게 전한 부분이 있어요. 아래 원문을 함께 확인해 주세요.");
+  if (!cautions.length && reviews.size) {
+    const figures = [...new Set([...reviews.values()].flat())];
+    notices.push("발행 자료에 ‘" + figures.join("’, ‘") + "’이 확인 대상으로 표시됐어요. 구체적인 이유는 기록돼 있지 않아요.");
+  }
   // Old offline editions recorded a generic warning, not a per-figure
   // verdict. Identify candidates without asserting that any one is wrong.
   const oldWarning = !story.corrections?.length && notices.some(text => /일부 수치는 두 출처에서 값·단위·범위 표현까지/u.test(text));
@@ -27,8 +60,9 @@ export function ArticleBody({ story, date, depth, evidenceLabel, checkRef }: {
     return values?.length ? [(index + 1) + "번째 문장의 " + values.join(", ")] : [];
   }) : [];
   const caveatTitle = note ? "발행 당시 확인할 점" : "확인할 점";
-  const caveat = notices.length > 0 && <aside ref={checkRef} className={styles.caution} data-reading-section={caveatTitle}>
-    <h2>{caveatTitle}</h2>
+  const caveat = notices.length > 0 && <aside ref={checkRef} className={styles.caution} data-reading-section={caveatTitle}
+    id={checkId} tabIndex={-1} aria-labelledby={checkId + "-heading"}>
+    <h2 id={checkId + "-heading"}>{caveatTitle}</h2>
     {notices.map(text => <p key={text}>{text}</p>)}
     {!!candidates.length && <p>원문을 대조할 때 {candidates.join(", ")}을 살펴보세요. 이 발행본에는 수치별 대조 결과가 남아 있지 않아요.</p>}
   </aside>;
@@ -63,6 +97,8 @@ export function ArticleBody({ story, date, depth, evidenceLabel, checkRef }: {
       {visible.map((line, index) => {
         const reference = references[index];
         const direct = claims[reference];
+        const figures = reviews.get(line);
+        const check = figures && reviewLabel(figures);
         return <div key={line} className={styles.sentence}>
           <p>{line}</p>
           {direct && depth === "deep" ? <div className={styles.inlineEvidence} aria-label={(index + 1) + "번째 문장 근거"}>
@@ -74,6 +110,15 @@ export function ArticleBody({ story, date, depth, evidenceLabel, checkRef }: {
             aria-label={(index + 1) + "번째 문장 근거 " + direct.sources.length + "건 보기"}
             onClick={() => showReference(reference)}>
             <BookOpenCheck size={19} aria-hidden="true" />
+          </button>}
+          {check && caveat && <button type="button" className={styles.check} aria-controls={checkId}
+            aria-label={check.name}
+            onClick={() => {
+              const note = document.getElementById(checkId);
+              note?.focus({ preventScroll: true });
+              note?.scrollIntoView({ block: "center", behavior: "instant" });
+            }}>
+            {check.label}
           </button>}
         </div>;
       })}
@@ -101,11 +146,21 @@ export function ArticleBody({ story, date, depth, evidenceLabel, checkRef }: {
     {!conflict && caveat}
     <PreviousCoverage story={story} date={date} />
     <ClaimDetails story={story} claims={claims} label={evidenceLabel} supplemental={supplemental}
-      referenceIndexes={depth === "deep" ? [] : references} />
+      titleReference={titleReference} referenceIndexes={depth === "deep" ? [] : references} />
   </>;
 }
 
-function showReference(index: number) {
+function reviewLabel(figures: string[]) {
+  // "30일" alone can be a day of the month or a duration.
+  if (figures.length === 1 && /^\d+일$/u.test(figures[0])) {
+    const label = "‘" + figures[0] + "’ 확인 중 · 이유 보기";
+    return { label, name: label };
+  }
+  const label = figureKind(figures) + " 확인 중 · 이유 보기";
+  return { label, name: label + " (" + figures.join(", ") + ")" };
+}
+
+export function showReference(index: number) {
   const target = document.getElementById("claim-" + index);
   const disclosure = target?.closest("details");
   if (!target || !disclosure) return;

@@ -77,6 +77,24 @@ figure.photo { margin: 18px 0 24px; }
   color: var(--accent);
 }
 .reference { flex: none; margin-top: -5px; border-radius: 6px; }
+.sentence:has(.check) { flex-wrap: wrap; row-gap: 0; }
+.check {
+  display: flex;
+  flex-basis: 100%;
+  width: fit-content;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 3px 0;
+  background: none;
+  color: #764709;
+  font-size: .9375rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+.caution:focus-visible, .check:focus-visible { outline: 2px solid #764709; outline-offset: 4px; }
 .reference:is(:hover, :focus) { background: var(--wash); }
 .sentence:has(.reference:focus) p {
   text-decoration: underline;

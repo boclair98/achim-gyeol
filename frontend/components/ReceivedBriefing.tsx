@@ -4,10 +4,11 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Bell, CalendarDays, Mail, RefreshCw, Share2, ThumbsDown, ThumbsUp } from "lucide-react";
 import type { Briefing, Story, StoryInterest } from "@/lib/briefing";
-import { confirmationLabel, defaultEditionView, editionPageSize, filterEditionStories, fragmentStoryId, koreaToday, readingOrder, readingSettings, safeNewsUrl, validEditionDate, type EditionView } from "@/lib/daily-letter";
-import { ArticleBody } from "./ArticleBody";
+import { confirmationLabel, defaultEditionView, editionPageSize, filterEditionStories, fragmentStoryId, koreaToday, readingOrder, readingSettings, safeNewsUrl, savedTimeLabel, validEditionDate, type EditionView } from "@/lib/daily-letter";
+import { ArticleBody, prepareArticle, showReference } from "./ArticleBody";
 import { readReceivedStorage, receivedApiBase, receivedDeviceHeaders, useReceivedEdition, writeReceivedStorage, type ReceivedEditionResult } from "@/lib/use-received-edition";
 import { restoreRow } from "@/lib/restore-row";
+import { deviceHeaders, isCurrentDevice } from "@/lib/device";
 import { coreStories, coverageDate, formatIssueDate, issueNotice, type ReaderMode } from "@/lib/edition";
 import { useStoryMetadata } from "@/lib/use-story-metadata";
 import { ReportIssue } from "./ReportIssue";
@@ -28,7 +29,7 @@ export function ReceivedBriefing({ mode = "delivery" }: { mode?: ReaderMode }) {
   const delivery = mode === "delivery";
   const notification = useNotificationStatus();
   const settings = notification === "active" ? "알림 관리" : notification === "inactive" ? "무료 알림 받기" : "알림 설정";
-  const { date, fragment, result, retry } = useReceivedEdition();
+  const { date, fragment, result, refreshing, retry } = useReceivedEdition();
   const data = result.data;
   const isReadable = (result.state === "ready" || result.state === "cached") && data;
   const retryFromStatus = useRef(false);
@@ -42,7 +43,7 @@ export function ReceivedBriefing({ mode = "delivery" }: { mode?: ReaderMode }) {
   const showLatest = !date && result.state === "ready" && !!data?.productionReady
     && !!data.briefingDate && data.briefingDate < koreaToday();
   const notice = result.state === "cached"
-    ? (delivery ? "최신 내용을 확인하지 못해 이 기기에 저장된 뉴스레터를 보여드려요." : "연결이 원활하지 않아 이 기기에 저장된 " + data?.dateLabel + " 뉴스를 보여드려요.")
+    ? (delivery ? "이 기기에 저장된 뉴스레터예요." : "이 기기에 저장된 " + data?.dateLabel + " 뉴스예요.")
     : data && !data.productionReady ? "최종 발행본이 아니에요. 공개된 기사만 모았어요."
     : showLatest && data.briefingDate ? issueNotice(data.briefingDate)
     : "";
@@ -66,8 +67,15 @@ export function ReceivedBriefing({ mode = "delivery" }: { mode?: ReaderMode }) {
       <div id="reader-content" className={styles.readerContent} tabIndex={-1}>
       {isReadable ? <>
         {notice && <div className={styles.notice} role="status">
-          {notice}
-          {(result.state === "cached" || showLatest) && <button className={actions.retry} type="button" onClick={retry}>새로 확인</button>}
+          <div>
+            {notice}
+            {result.state === "cached" && <>
+              {" "}이후 정정 내용은 연결한 뒤 확인해 주세요.
+              {result.receivedAt && <div>{savedTimeLabel(result.receivedAt)}</div>}
+            </>}
+          </div>
+          {(result.state === "cached" || showLatest) && <button className={actions.retry} type="button"
+            disabled={refreshing} onClick={retry}>{refreshing ? "확인 중" : "새로 확인"}</button>}
         </div>}
         <ReceivedEdition key={data.id} mode={mode} briefing={data} fragment={fragment} showLatest={showLatest}
           publicEdition={result.state !== "cached" && data.productionReady === true}
@@ -99,13 +107,17 @@ export function ReceivedEditionStatus({ state, date, onRetry, heading: Heading =
   const loading = state === "loading";
   const editionDate = date && validEditionDate(date) ? date : null;
   const [year, month, day] = editionDate?.split("-") ?? [];
-  const archiveFirst = state === "empty" || state === "invalid";
+  const archiveFirst = state === "empty" || state === "invalid" || state === "withdrawn";
   const noun = mode === "delivery" ? "뉴스레터" : "뉴스";
   const title = loading ? noun + "를 불러오고 있어요"
+    : state === "cleared" ? "다른 창에서 기기 정보가 바뀌었어요"
+    : state === "withdrawn" ? "지금은 공개된 발행본이 없어요"
     : state === "empty" ? "이번 뉴스레터에 기사가 없어요"
     : state === "invalid" ? "발행일 링크를 확인해 주세요"
     : mode === "delivery" ? "뉴스레터를 열지 못했어요" : "뉴스를 불러오지 못했어요";
   const description = loading ? ""
+    : state === "cleared" ? "이전 기기의 기록을 닫았어요. 지금 설정으로 뉴스를 불러올 수 있어요."
+    : state === "withdrawn" ? "해당 뉴스가 아직 발행되지 않았거나 공개가 중단됐어요. 지난 뉴스에서 다른 날의 기사를 찾아보세요."
     : state === "empty" ? "지난 뉴스에서 다른 날의 기사를 읽어보세요."
     : state === "invalid" ? "링크에 담긴 날짜가 올바르지 않아요. 지난 뉴스에서 발행일을 선택해 주세요."
     : "기사가 있는지 확인하지 못했어요. 다시 불러오거나 지난 뉴스를 살펴보세요.";
@@ -116,7 +128,7 @@ export function ReceivedEditionStatus({ state, date, onRetry, heading: Heading =
   const retry = <button className={archiveFirst ? styles.statusSecondary : styles.statusPrimary} type="button" onClick={() => {
     titleRef.current?.focus({ preventScroll: true });
     onRetry();
-  }}><RefreshCw size={16} aria-hidden="true" /> 다시 불러오기</button>;
+  }}><RefreshCw size={16} aria-hidden="true" /> {state === "cleared" ? "다시 연결" : "다시 불러오기"}</button>;
   return <section className={styles.state} aria-busy={loading}>
     {!loading && editionDate && <time dateTime={editionDate} className={styles.statusDate}>{year}년 {Number(month)}월 {Number(day)}일</time>}
     <div role="status"><Heading className={styles.statusTitle} ref={titleRef} tabIndex={-1}>{title}</Heading>
@@ -125,7 +137,7 @@ export function ReceivedEditionStatus({ state, date, onRetry, heading: Heading =
     {loading && <div className={styles.loadingLines} aria-hidden="true"><span /><span /><span /></div>}
     {!loading && <div className={styles.stateActions}>
       {archiveFirst ? archive : retry}
-      {state === "empty" ? retry : !archiveFirst ? archive : null}
+      {archiveFirst ? state !== "invalid" && retry : archive}
       {date && mode === "briefing" && <a className={styles.statusSecondary} href={(process.env.NEXT_PUBLIC_BASE_PATH ?? "") + "/briefing/"}>최근 뉴스로</a>}
     </div>}
   </section>;
@@ -301,15 +313,24 @@ function ReceivedStory({ story, briefing, depth, mode, position, total, scope, p
     return href ? [{ href, publisher: source.publisher, publishedAt: source.publishedAt, primary: source.primarySource === true }] : [];
   });
   const sourcesHeading = useRef<HTMLHeadingElement>(null);
+  const article = useMemo(() => prepareArticle(story), [story]);
+  const titleClaim = article.claims[article.titleReference];
   // The rendered section, not the raw API field, determines whether a jump is available.
   const [checkSection, setCheckSection] = useState<HTMLElement | null>(null);
   return <article id={`news-${story.id}`} data-story-id={story.id} tabIndex={-1} aria-labelledby={`received-headline-${story.id}`} className={styles.story}>
     <div className={styles.articleMeta}>
       <span><strong>{story.category}</strong><time dateTime={date}>{date ? formatIssueDate(date) : briefing.dateLabel} 발행</time>{confidence && <span className={styles.confidence}>{confidence}</span>}</span>
-      <span className={styles.folioCount} aria-label={`${scope || "전체"} ${total}건 중 ${position}번째`}>{scope || "전체"} <b>{position}</b> / {total}</span>
+      <span className={styles.folioCount} role="group" aria-label={`${scope || "전체"} ${total}건 중 ${position}번째`}>
+        <span aria-hidden="true">{scope || "전체"} <b>{position}</b> / {total}</span>
+      </span>
     </div>
     <h1 id={`received-headline-${story.id}`}>{story.title}</h1>
     <div className={styles.articleByline}>
+      {titleClaim && <button type="button" className={styles.sourceJump} id={"reference-" + article.titleReference}
+        aria-label={"제목 근거 " + titleClaim.sources.length + "건 보기"}
+        onClick={() => showReference(article.titleReference)}>
+        제목 근거 <ArrowDown size={15} aria-hidden="true" />
+      </button>}
       {checkSection && <button type="button" className={styles.checkJump} aria-label="확인할 점 보기"
         onClick={() => visitArticleSection(checkSection)}>
         확인할 점 <ArrowDown size={15} aria-hidden="true" />
@@ -320,7 +341,7 @@ function ReceivedStory({ story, briefing, depth, mode, position, total, scope, p
       {sources.length > 0 && <span>{sources[0].publisher}{sources.length > 1 && " 외 " + (sources.length - 1) + "개 원문"}</span>}
     </div>
     {coverage && <p className={actions.coverage}>{formatIssueDate(coverage)} 보도 기준 · {depth === "compact" ? "빠르게" : depth === "deep" ? "깊게" : "기본"} 읽기</p>}
-    <ArticleBody story={story} date={date} depth={depth} evidenceLabel={mode === "delivery" ? "근거 확인" : "근거와 출처 더 보기"} checkRef={setCheckSection} />
+    <ArticleBody story={story} article={article} date={date} depth={depth} evidenceLabel={mode === "delivery" ? "근거 확인" : "근거와 출처 더 보기"} checkRef={setCheckSection} />
     <footer className={styles.articleFooter}>
       {!!sources.length && <section aria-labelledby="received-sources">
         <h2 id="received-sources" data-reading-section="원문과 출처" tabIndex={-1} ref={sourcesHeading}>원문과 출처</h2>
@@ -345,13 +366,44 @@ function ReceivedStory({ story, briefing, depth, mode, position, total, scope, p
 
 function StoryInterest({ story }: { story: Story }) {
   const [selection, setSelection] = useState<StoryInterest | null>(story.viewerInterest ?? null);
-  const [status, setStatus] = useState('idle');
+  const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error" | "blocked">("idle");
+  const pending = useRef(false);
+  const saving = status === "saving";
   async function save(interest: StoryInterest) {
-    const previous = selection; setSelection(interest); setStatus('saving');
-    try { const response = await fetch(`${receivedApiBase}/api/stories/${story.id}/interest`, { method: 'PUT', headers: receivedDeviceHeaders(), body: JSON.stringify({ interest }) }); if (!response.ok) throw new Error(); setStatus('saved'); }
-    catch { setSelection(previous); setStatus('error'); }
+    if (pending.current) return;
+    pending.current = true;
+    setStatus("saving");
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15_000);
+    try {
+      const headers = deviceHeaders();
+      const response = await fetch(receivedApiBase + "/api/stories/" + story.id + "/interest", {
+        method: "PUT", headers, body: JSON.stringify({ interest }),
+        signal: controller.signal, redirect: "error",
+      });
+      if (response.status !== 204 || !isCurrentDevice(headers)) throw new Error("Interest not confirmed");
+      setSelection(interest);
+      setStatus("saved");
+    } catch (error) {
+      setStatus(error instanceof DOMException && error.name === "SecurityError" ? "blocked" : "error");
+    } finally {
+      window.clearTimeout(timeout);
+      pending.current = false;
+    }
   }
-  return <section className={actions.interest} aria-label="이 뉴스 관심도"><h3>이 주제가 흥미로웠나요?</h3><div><button type="button" aria-pressed={selection === 'INTERESTED'} disabled={status === 'saving'} onClick={() => void save('INTERESTED')}><ThumbsUp size={14} /> 흥미로웠어요</button><button type="button" aria-pressed={selection === 'NOT_INTERESTED'} disabled={status === 'saving'} onClick={() => void save('NOT_INTERESTED')}><ThumbsDown size={14} /> 관심 없어요</button></div><p role="status">{status === 'saved' ? '다음 브리핑의 순서에 반영했어요.' : status === 'error' ? '저장하지 못했어요. 다시 눌러 주세요.' : status === 'saving' ? '저장하고 있어요.' : '핵심 뉴스는 숨기지 않고 관심 분야를 조금 앞에 보여드려요.'}</p></section>;
+  return <section className={actions.interest} aria-label="이 뉴스 관심도">
+    <h3>이 주제가 흥미로웠나요?</h3>
+    <div>
+      <button type="button" aria-pressed={selection === "INTERESTED"} disabled={saving}
+        onClick={() => void save("INTERESTED")}><ThumbsUp size={14} aria-hidden="true" /> 흥미로웠어요</button>
+      <button type="button" aria-pressed={selection === "NOT_INTERESTED"} disabled={saving}
+        onClick={() => void save("NOT_INTERESTED")}><ThumbsDown size={14} aria-hidden="true" /> 관심 없어요</button>
+    </div>
+    <p role="status">{status === "saved" ? "관심 표시를 저장했어요."
+      : status === "blocked" ? "관심 표시를 저장하려면 브라우저의 사이트 데이터 저장을 허용해 주세요."
+      : status === "error" ? "저장을 확인하지 못했어요. 다시 눌러 주세요."
+      : saving ? "저장하고 있어요." : "핵심 뉴스는 숨기지 않고 관심 분야를 조금 앞에 보여드려요."}</p>
+  </section>;
 }
 
 function loadReadIds(key: string, stories: readonly Story[]) {

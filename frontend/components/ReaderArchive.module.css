@@ -23,7 +23,7 @@
   font-weight: 600;
 }
 .archive :is(button,a,select,input):focus-visible, .archive .row:focus-visible {
-  outline: 2px solid #09634a;
+  outline: 3px solid #09634a;
   outline-offset: 3px;
 }
 .heading {
@@ -76,7 +76,11 @@
 }
 .tools input::placeholder { color: var(--subtle); opacity: 1; }
 .archive .tools input:focus-visible { outline: 0; }
-.tools label:focus-within { outline: 2px solid #09634a; outline-offset: 2px; }
+.tools label:focus-within { outline: 3px solid #09634a; outline-offset: 2px; }
+.notice { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
+.archive section > .notice { color: var(--subtle); padding-block: 14px; border-bottom: 1px solid var(--line); font-size: .9375rem; line-height: 1.6; }
+.archive section > .notice > div { flex: 1 1 16rem; }
+.notice button { text-decoration: underline; text-underline-offset: 4px; }
 .tools .date { flex: 0 1 auto; }
 .date span { white-space: nowrap; color: var(--subtle); font-size: 14px; }
 .date input { width: auto; max-width: 100%; }
@@ -123,7 +127,7 @@
   letter-spacing: -.02em;
   text-wrap: pretty;
 }
-.row h2 a { font: inherit; color: inherit; }
+.row h2 a { display: block; font: inherit; color: inherit; }
 .row h2 a, .preview a { max-width: 100%; }
 .preview > div {
   border-top: 1px solid var(--line);
@@ -168,7 +172,6 @@
   .tools { padding-bottom: 18px; }
 }
 @media(max-width:450px) {
-  .tools { gap: 6px; }
   .tools :is(.date, select, .saved) { padding-inline: 6px; }
   .tools .saved { font-size: 15px; }
   .actions { gap: 0 10px; }

@@ -1,123 +1,251 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Activity, AlertTriangle, BarChart3, Check, FileCheck2, History, LockKeyhole, PauseCircle, RefreshCw, Save, Send, ShieldCheck, Smartphone, Sparkles, X } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { issueDateInKorea } from "@/lib/edition";
+import {
+  AdminError, canDeliver, changeConsole, makeOperation, readConsole, regularDispatchOpen, stateName,
+  type Change, type Operation, type QueueStory, type Snapshot,
+} from "@/lib/editorial-operations";
+import { StudioDialog } from "./StudioDialog";
 
-const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
-type EditorialState = "AUTO_APPROVED" | "REVIEW" | "APPROVED" | "HELD" | "PUBLISHED";
-type QueueStory = { id: number; order: number; category: string; title: string; oneLineSummary?: string; summary: string; whyItMatters: string; whatToWatch?: string; uncertainty?: string; verificationStatus: string; qualityScore: number; editorialState: EditorialState; claims: number; sources: number };
-type Queue = { editionId: number; briefingDate: string; state: EditorialState; approvedAt?: string; stories: QueueStory[] };
-type Metrics = { activeSubscriptions: number; uniqueReaders30d: number; returningReaders30d: number; loyalReaders7d: number; loyalReaders14d: number; loyalReaders30d: number; averageActiveDays30d: number; opens30d: number; completed30d: number; sourceOpens30d: number; shares30d: number; premiumIntent30d?: number; premiumFeatureVotes30d?: Record<string, number>; recentDelivered: number; recentFailed: number };
-type Audit = { id: number; action: string; targetType?: string; targetId?: number; actor: string; detail?: string; createdAt: string };
-type Delivery = { id: number; editionId: number; subscriptionId: number; state: string; attempts: number; lastAttemptAt?: string; deliveredAt?: string; error?: string };
-type BuildStatus = { date?: string; coverageReady: boolean; productionReady: boolean; stories: number; categories: number; minimumStories: number; minimumCategories: number; blockReasons: string[]; coverageWarnings?: string[]; generationJob: { state: string; result?: { collectedArticles: number; candidateClusters: number; rejectedCandidates: number; categoryCounts: Record<string, number>; deliveryReady: boolean } } };
-const discoveryFeatureLabels: Record<string, string> = { deep_briefing: "심화 브리핑·주간 리포트", custom_topics: "내가 고른 주제·키워드", team_digest: "팀·가족과 함께 보기" };
+const topics: Record<string, string> = {
+  deep_briefing: "심화 브리핑·주간 리포트", custom_topics: "관심 주제·키워드", team_digest: "팀·가족 공유",
+};
+const jobLabels: Record<string, string> = { IDLE: "대기", RUNNING: "생성 중", COMPLETED: "작업 종료", FAILED: "생성 실패" };
+const attempts: Record<string, string> = { DELIVERED: "제공자 접수", FAILED: "실패", EXPIRED: "등록 만료", PENDING: "대기" };
+const time = (value?: string) => value && new Date(value).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" });
+
+const subscribe = () => () => {};
 
 export function OperationsConsole() {
+  // The static page can paint before React owns the form. Never let a token
+  // be entered or submitted to a plain HTML form during that interval.
+  const ready = useSyncExternalStore(subscribe, () => true, () => false);
   const [token, setToken] = useState("");
   const [actor, setActor] = useState("운영자");
-  const [queue, setQueue] = useState<Queue | null>(null);
-  const [metrics, setMetrics] = useState<Metrics | null>(null);
-  const [audits, setAudits] = useState<Audit[]>([]);
-  const [deliveries, setDeliveries] = useState<Delivery[]>([]);
-  const [buildStatus, setBuildStatus] = useState<BuildStatus | null>(null);
-  const [selected, setSelected] = useState<QueueStory | null>(null);
+  const [data, setData] = useState<Snapshot>();
+  const [modal, setModal] = useState<Operation | QueueStory>();
   const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(false);
+  const epoch = useRef(0);
+  const active = useRef(false);
+  const credential = useRef<HTMLInputElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const refresh = useRef<HTMLButtonElement>(null);
+  const [, setClock] = useState(0);
 
-  const headers = useMemo(() => ({ "Content-Type": "application/json", "X-Briefing-Admin-Token": token }), [token]);
-  const demandVotes = useMemo(() => Object.entries(metrics?.premiumFeatureVotes30d ?? {}).sort(([, left], [, right]) => right - left), [metrics?.premiumFeatureVotes30d]);
+  function disconnect(message = "") {
+    epoch.current++;
+    active.current = false;
+    opener.current = null;
+    setBusy(false);
+    setModal(undefined);
+    setToken("");
+    setActor("운영자");
+    setData(undefined);
+    setStale(false);
+    setError(message);
+    setNotice("");
+    requestAnimationFrame(() => credential.current?.focus());
+  }
 
-  const request = async <T,>(path: string, init?: RequestInit): Promise<T> => {
-    const response = await fetch(`${apiBase}${path}`, { cache: "no-store", ...init, headers: { ...headers, ...(init?.headers ?? {}) } });
-    if (!response.ok) throw new Error(response.status === 403 ? "관리자 토큰이 올바르지 않습니다." : `운영 API 오류 (${response.status})`);
-    return response.status === 204 ? (undefined as T) : response.json();
-  };
+  useEffect(() => {
+    const hide = () => disconnect();
+    window.addEventListener("pagehide", hide);
+    return () => { window.removeEventListener("pagehide", hide); };
+  }, []);
 
-  const refresh = async () => {
-    if (!token) { setNotice("운영 서버에 설정한 BRIEFING_ADMIN_TOKEN을 입력해 주세요."); return; }
+  const connected = Boolean(data);
+  useEffect(() => {
+    if (!connected) return;
+    // Keep the date and action availability current in a long-lived console.
+    const update = () => setClock(value => value + 1);
+    const interval = window.setInterval(update, 15_000);
+    window.addEventListener("focus", update);
+    return () => { window.clearInterval(interval); window.removeEventListener("focus", update); };
+  }, [connected]);
+
+  async function run(change?: Change) {
+    if (active.current || !token.trim() || !actor.trim() || (change && stale)) return;
+    const ticket = ++epoch.current;
+    active.current = true;
     setBusy(true);
+    setError("");
+    setNotice("");
+    let reading = !change;
     try {
-      const [nextQueue, nextMetrics, nextAudits, nextDeliveries, nextBuildStatus] = await Promise.all([
-        request<Queue>("/api/admin/editorial/queue"), request<Metrics>("/api/admin/editorial/metrics"),
-        request<Audit[]>("/api/admin/editorial/audits"), request<Delivery[]>("/api/admin/editorial/deliveries"),
-        request<BuildStatus>("/api/admin/briefings/status"),
-      ]);
-      setQueue(nextQueue); setMetrics(nextMetrics); setAudits(nextAudits); setDeliveries(nextDeliveries); setBuildStatus(nextBuildStatus); setNotice("운영 DB의 최신 상태를 불러왔습니다.");
-    } catch (error) { setNotice(error instanceof Error ? error.message : "운영 상태를 불러오지 못했습니다."); }
-    finally { setBusy(false); }
-  };
+      if (change) {
+        const result = await changeConsole(token.trim(), change);
+        if (ticket !== epoch.current) return;
+        setNotice(result);
+        setModal(undefined);
+        reading = true;
+      }
+      const current = await readConsole(token.trim());
+      if (ticket !== epoch.current) return;
+      setData(current);
+      setStale(false);
+      if (!data) requestAnimationFrame(() => heading.current?.focus());
+    } catch (problem) {
+      if (ticket !== epoch.current) return;
+      const failure = problem instanceof AdminError ? problem : new AdminError(0);
+      if (failure.denied) {
+        disconnect(failure.message);
+        return;
+      }
+      // Losing an acknowledgement is different from a rejected form.
+      // Block a blind second write until we have a fresh snapshot.
+      setStale(Boolean(data) && (reading || failure.status !== 400));
+      setError(reading || [400, 409].includes(failure.status) ? failure.message
+        : "처리 결과를 확인하지 못했어요. 다시 요청하기 전에 창을 닫고 새로고침해 주세요.");
+    } finally {
+      if (ticket === epoch.current) {
+        setBusy(false);
+        active.current = false;
+        if (change && reading) requestAnimationFrame(() => {
+          if (ticket !== epoch.current || document.activeElement !== document.body) return;
+          const trigger = opener.current;
+          (trigger?.isConnected && !trigger.matches(":disabled") ? trigger : refresh.current)?.focus({ preventScroll: true });
+        });
+      }
+    }
+  }
 
-  const updateStory = async (story: QueueStory, state?: EditorialState) => {
-    setBusy(true);
-    try {
-      await request(`/api/admin/editorial/stories/${story.id}`, { method: "PATCH", body: JSON.stringify({ actor, update: { title: story.title, oneLineSummary: story.oneLineSummary, summary: story.summary, whyItMatters: story.whyItMatters, whatToWatch: story.whatToWatch ?? "", uncertainty: story.uncertainty ?? "", state } }) });
-      setSelected(null); await refresh();
-    } catch (error) { setNotice(error instanceof Error ? error.message : "뉴스 상태를 저장하지 못했습니다."); setBusy(false); }
-  };
+  if (!data) return <section className="ops-entry" aria-labelledby="studio-title">
+    <h1 id="studio-title">아침결 편집실</h1>
+    <p>발행할 기사를 검토하고 정기 알림의 처리 상태를 확인합니다.</p>
+    <form className="ops-login" method="post" autoComplete="off" aria-busy={!ready || busy}
+      onSubmit={event => { event.preventDefault(); void run(); }}>
+      <label>관리자 토큰
+        <input type="password" ref={credential} required pattern=".*\S.*" value={token} readOnly={busy} disabled={!ready}
+          aria-describedby="token-note" onChange={e => { setToken(e.target.value); setError(""); }} />
+      </label>
+      <p id="token-note">토큰은 이 화면에서 연결하는 동안만 사용합니다.</p>
+      <label>작업자 이름<input required pattern=".*\S.*" value={actor} maxLength={80} readOnly={busy} disabled={!ready}
+        onChange={e => setActor(e.target.value)} /></label>
+      {error && <p role="alert">{error}</p>}
+      <button className="ops-primary" type="submit" disabled={!ready || busy}>{!ready ? "연결 준비 중" : busy ? "상태 확인 중" : "운영 상태 연결"}</button>
+    </form>
+  </section>;
 
-  const editionAction = async (action: "approve" | "hold") => {
-    if (!queue) return;
-    const reason = action === "hold" ? window.prompt("보류 이유를 입력해 주세요.") : "사람 검수 완료";
-    if (reason === null) return;
-    setBusy(true);
-    try { await request(`/api/admin/editorial/editions/${queue.editionId}/${action}`, { method: "POST", body: JSON.stringify({ actor, reason }) }); await refresh(); }
-    catch (error) { setNotice(error instanceof Error ? error.message : "발행 상태를 변경하지 못했습니다."); setBusy(false); }
-  };
+  const { queue, build, schedule } = data;
+  const blocked = stale || busy;
+  const today = issueDateInKorea();
+  const current = queue?.briefingDate === today;
+  const published = Boolean(build.date === today && build.productionReady && build.stories > 0);
+  const queued = build.generationJob.state === "RUNNING";
+  const dispatchable = canDeliver(data) && !blocked;
+  const approve = queue?.stories.length && queue.stories.every(item =>
+    item.verificationStatus === "VERIFIED" && item.claims > 0 && !["HELD", "REVIEW"].includes(item.editorialState));
 
-  const declareIncident = async () => {
-    if (!queue || !window.confirm("오늘 브리핑 발행과 아직 성공하지 않은 발송을 즉시 중단할까요?")) return;
-    const reason = window.prompt("사고 내용과 중단 이유를 10자 이상 입력해 주세요.");
-    if (!reason || reason.trim().length < 10) { setNotice("사고 내용과 중단 이유를 10자 이상 입력해야 합니다."); return; }
-    setBusy(true);
-    try { await request(`/api/admin/editorial/editions/${queue.editionId}/incident`, { method: "POST", body: JSON.stringify({ actor, reason }) }); setNotice("긴급 발행 중단을 적용하고 감사 로그에 기록했습니다."); await refresh(); }
-    catch (error) { setNotice(error instanceof Error ? error.message : "긴급 중단을 적용하지 못했습니다."); setBusy(false); }
-  };
+  function open(next: Operation | QueueStory) {
+    if (active.current || stale) return;
+    opener.current = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+    setError("");
+    setModal(next);
+  }
+  function confirm(action: Operation, reason: string) {
+    try { void run(makeOperation(action, data!, actor.trim(), reason)); }
+    catch { setStale(true); setError("발송 시간이나 발행 상태가 바뀌었어요. 닫고 다시 조회해 주세요."); }
+  }
 
-  const publishCorrection = async (story: QueueStory) => {
-    const afterText = window.prompt("독자 화면에 반영할 정정된 요약을 입력해 주세요.", story.summary);
-    if (!afterText || afterText === story.summary) return;
-    const reason = window.prompt("정정 이유를 입력해 주세요.");
-    if (!reason) return;
-    setBusy(true);
-    try { await request(`/api/admin/editorial/stories/${story.id}/corrections`, { method: "POST", body: JSON.stringify({ actor, afterText, reason }) }); setSelected(null); await refresh(); }
-    catch (error) { setNotice(error instanceof Error ? error.message : "정정을 반영하지 못했습니다."); setBusy(false); }
-  };
-
-  const runPipeline = async (path: "generate" | "dispatch") => {
-    setBusy(true);
-    try { await request(`/api/admin/briefings/${path}`, { method: "POST" }); setNotice(path === "generate" ? "뉴스 생성 작업을 시작했습니다." : "현재 시각 기준 발송 검사를 실행했습니다."); window.setTimeout(() => void refresh(), 1600); }
-    catch (error) { setNotice(error instanceof Error ? error.message : "작업을 시작하지 못했습니다."); setBusy(false); }
-  };
-
-  const retryFailed = async () => {
-    if (!queue || !window.confirm("실패한 기기에만 브리핑을 다시 보낼까요? 이미 성공한 기기에는 중복 발송되지 않습니다.")) return;
-    setBusy(true);
-    try { await request(`/api/admin/briefings/retry-failed/${queue.editionId}`, { method: "POST" }); setNotice("실패한 발송만 재시도했습니다."); await refresh(); }
-    catch (error) { setNotice(error instanceof Error ? error.message : "재전송하지 못했습니다."); setBusy(false); }
-  };
-
-  return <>
-    <section className="studio-hero ops-hero"><div><span className="studio-kicker"><i /> LIVE OPERATIONS</span><h1>뉴스 품질부터 발송까지<br /><em>실제 운영 데이터로 관리합니다.</em></h1><p>이 화면은 더 이상 시연 데이터가 아닙니다. 관리자 토큰을 가진 운영자만 검수·승인·보류·생성·발송 상태를 조회하고 변경할 수 있습니다.</p></div><aside className="ops-login"><LockKeyhole /><label>관리자 토큰<input type="password" value={token} onChange={(event) => setToken(event.target.value)} placeholder="BRIEFING_ADMIN_TOKEN" /></label><label>작업자 이름<input value={actor} maxLength={80} onChange={(event) => setActor(event.target.value)} /></label><button className="studio-primary" onClick={() => void refresh()} disabled={busy}><RefreshCw size={15} /> 운영 상태 연결</button></aside></section>
-
-    {queue && metrics ? <section className="ops-console">
-      <header className="ops-console-head"><div><span>{queue.briefingDate}</span><h2>오늘 브리핑 운영실</h2><p>에디션 상태 <b>{queue.state}</b> · 뉴스 {buildStatus?.stories ?? queue.stories.length}/{buildStatus?.minimumStories ?? "-"}건 · 분야 {buildStatus?.categories ?? new Set(queue.stories.map((story) => story.category)).size}/{buildStatus?.minimumCategories ?? "-"}개</p>{buildStatus && !buildStatus.coverageReady && <p className="ops-coverage-warning"><AlertTriangle size={14} /> 발송은 정상 진행 · 품질 목표 참고: {(buildStatus.coverageWarnings ?? []).join(" · ")}</p>}</div><div><button className="studio-secondary" onClick={() => void runPipeline("generate")} disabled={busy}><RefreshCw size={14} /> 다시 생성</button><button className="studio-secondary" onClick={() => void editionAction("hold")} disabled={busy}><PauseCircle size={14} /> 발행 보류</button><button className="studio-secondary" onClick={() => void declareIncident()} disabled={busy}><AlertTriangle size={14} /> 긴급 발행 중단</button><button className="studio-primary" onClick={() => void editionAction("approve")} disabled={busy}><ShieldCheck size={14} /> 최종 승인</button><button className="studio-primary" onClick={() => void runPipeline("dispatch")} disabled={busy || buildStatus?.productionReady === false}><Send size={14} /> 발송 검사</button><button className="studio-secondary" onClick={() => void retryFailed()} disabled={busy || metrics.recentFailed === 0}><RefreshCw size={14} /> 실패 재전송</button></div></header>
-      <div className="ops-metrics">{[
-        ["활성 기기", metrics.activeSubscriptions, Smartphone], ["30일 독자", metrics.uniqueReaders30d, Activity], ["브리핑 열람", metrics.opens30d, BarChart3], ["완독", metrics.completed30d, Check], ["원문 이동", metrics.sourceOpens30d, FileCheck2], ["최근 발송", `${metrics.recentDelivered}/${metrics.recentFailed}`, Send],
-      ].map(([label, value, Icon]) => { const MetricIcon = Icon as typeof Activity; return <article key={String(label)}><MetricIcon /><span>{String(label)}</span><strong>{String(value)}</strong></article>; })}</div>
-      <div className="ops-retention" aria-label="재방문 독자 지표">
-        <article><span>재방문 독자</span><strong>{metrics.returningReaders30d}</strong><small>최근 30일 중 2일 이상</small></article>
-        <article><span>주 5일 이상</span><strong>{metrics.loyalReaders7d}</strong><small>최근 7일 중 5일 이상</small></article>
-        <article><span>2주 이상 유지</span><strong>{metrics.loyalReaders14d}</strong><small>최근 14일 중 10일 이상</small></article>
-        <article><span>거의 매일</span><strong>{metrics.loyalReaders30d}</strong><small>최근 30일 중 20일 이상</small></article>
-        <article><span>평균 방문일</span><strong>{Number(metrics.averageActiveDays30d ?? 0).toFixed(1)}</strong><small>독자 1명 기준</small></article>
+  return <div className="ops-work">
+    <div className="ops-heading">
+      <h1 tabIndex={-1} ref={heading}>아침결 편집실</h1>
+      <div className="ops-actions">
+        <span>{actor}</span>
+        <button ref={refresh} disabled={busy} onClick={() => void run()}>새로고침</button>
+        <button onClick={() => disconnect()}>연결 해제</button>
       </div>
-      <section className="ops-demand-card" aria-label="다음 기능 수요 신호"><header><div><span>VALUE DISCOVERY</span><h3>결제보다 먼저, 필요한 기능을 확인합니다.</h3><p>독자가 직접 선택한 다음 기능을 익명 집계해 제품 우선순위를 정합니다.</p></div><div className="ops-demand-intent"><Sparkles size={17} /><strong>{metrics.premiumIntent30d ?? 0}</strong><span>관심 표시</span></div></header>{demandVotes.length > 0 ? <div className="ops-demand-list">{demandVotes.map(([key, value]) => <div key={key}><span>{discoveryFeatureLabels[key] ?? key}</span><strong>{value}</strong></div>)}</div> : <p className="ops-demand-empty">아직 선택된 기능이 없습니다. 독자 화면의 ‘다음에 생기면 좋을 기능’에서 수요를 모읍니다.</p>}<footer><ShieldCheck size={14} /> 현재 뉴스·알림은 무료로 유지되며, 이 지표만 다음 기능 판단에 사용합니다.</footer></section>
+    </div>
+    {(notice || busy) && <p role="status">{notice}{busy && " 운영 상태 확인 중"}</p>}
+    {!modal && error && <p role="alert">{error}</p>}
+    <section className="ops-block">
+      <h2>{today} 발행 현황</h2>
+      <p>{published ? "공개 기사 " + build.stories + "건 · " + build.categories + "개 분야"
+        : build.date ? "아직 정기 알림을 보낼 수 없어요." : "오늘 발행본이 준비되지 않았어요."}</p>
+      <p>생성 작업 · {jobLabels[build.generationJob.state]} {build.generationJob.briefingDate}</p>
+      {build.blockReasons?.map(note => <p key={note}>{note}</p>)}
+      {!build.coverageReady && build.coverageWarnings?.map(note => <p key={note}>{note}</p>)}
+      {!published && <button disabled={blocked || queued || Boolean(current && queue && ["HELD", "REVIEW"].includes(queue.state))}
+        onClick={() => open("generate")}>오늘 뉴스 생성</button>}
+    </section>
 
-      <div className="ops-grid"><section className="ops-queue"><header><span>번호</span><span>발행 후보</span><span>근거</span><span>상태</span></header>{queue.stories.map((story) => <article key={story.id}><b>{String(story.order).padStart(2, "0")}</b><button onClick={() => setSelected(story)}><small>{story.category} · 품질 {story.qualityScore}</small><strong>{story.title}</strong><p>{story.oneLineSummary}</p></button><span>{story.claims}문장<br />{story.sources}출처</span><em className={story.editorialState.toLowerCase()}>{story.editorialState}</em></article>)}</section><aside className="ops-side"><section><header><History /><strong>감사 로그</strong></header>{audits.slice(0, 8).map((item) => <p key={item.id}><time>{new Date(item.createdAt).toLocaleString("ko-KR")}</time><b>{item.action}</b><span>{item.actor}</span></p>)}</section><section><header><Send /><strong>최근 발송 시도</strong></header>{deliveries.slice(0, 8).map((item) => <p key={item.id}><time>에디션 {item.editionId}</time><b>{item.state} · {item.attempts}회</b><span>{item.error || item.deliveredAt || "대기"}</span></p>)}</section></aside></div>
-    </section> : <section className="ops-locked"><LockKeyhole /><h2>운영 데이터는 공개하지 않습니다</h2><p>위에서 운영 서버의 관리자 토큰을 입력하면 실제 활성 기기·뉴스 후보·발송 결과가 표시됩니다.</p></section>}
+    <div className="ops-columns">
+      <section className="ops-block">
+        <h2>기사 검수</h2>
+        {queue ? <>
+          <p>{queue.briefingDate} · {stateName[queue.state]} · {queue.stories.length}건</p>
+          {!current && <p>최근 판을 보고 있습니다. 정기 발송은 오늘 발행본만 가능합니다.</p>}
+          <div className="ops-actions">
+            <button onClick={() => open("approve")} disabled={blocked || !approve || !queue.revision || queue.state === "APPROVED"}>최종 승인</button>
+            <button onClick={() => open("hold")} disabled={blocked || queue.state === "HELD"}>발행 보류</button>
+            <button className="ops-danger" onClick={() => open("incident")} disabled={blocked}>긴급 발행 중단</button>
+          </div>
+          {!approve && queue.stories.length > 0 && <p>전체 승인에는 모든 기사의 검증 완료와 문장 근거가 필요합니다. 재검토와 보류 상태도 확인해 주세요.</p>}
+          {!queue.revision && <p>검토한 발행본의 버전을 확인할 수 없습니다. 새로고침한 뒤 승인해 주세요.</p>}
+          {queue.stories.map(story => <button key={story.id} className="ops-row" disabled={blocked} onClick={() => open(story)}>
+            <span>{story.order} · {stateName[story.editorialState]} · 품질 {story.qualityScore}점</span>
+            <strong>{story.title}</strong>
+            <span>근거 문장 {story.claims}개 · 출처 {story.sources}곳</span>
+          </button>)}
+          {!queue.stories.length && <p>이 판에는 검수할 기사가 없어요.</p>}
+        </> : <p>아직 발행본이 없어요.</p>}
+      </section>
+      <section className="ops-block">
+        <h2>정기 알림</h2>
+        <p>{schedule.date} · 한국 시간</p>
+        <dl className="ops-numbers">
+          <div><dt>제공자 접수</dt><dd>{schedule.providerAccepted}건</dd></div>
+          <div><dt>실패·만료</dt><dd>{schedule.failed}건</dd></div>
+          <div><dt>대기</dt><dd>{schedule.pending}건</dd></div>
+        </dl>
+        <p>제공자가 접수하더라도 기기 화면에 표시되지 않을 수 있어요.</p>
+        <p>정기 발송은 평일 오전 7시 30분부터 8시 전까지 대상 기기에만 요청합니다.</p>
+        <div className="ops-actions">
+          <button disabled={!dispatchable || !regularDispatchOpen() || !build.activeSubscriptions} onClick={() => open("dispatch")}>정기 알림 발송</button>
+          <button disabled={!dispatchable || !schedule.retryableFailed} onClick={() => open("retry")}>실패 건 재시도</button>
+        </div>
+        <p>재시도 가능 {schedule.retryableFailed ?? "미확인"}{schedule.retryableFailed != null && "건"}</p>
+      </section>
+    </div>
+    <OperationStats data={data} />
+    {modal && <StudioDialog modal={modal} data={data} actor={actor.trim()} busy={busy} stale={stale} error={error}
+      close={() => { setModal(undefined); if (!stale) setError(""); }} confirm={confirm} save={change => void run(change)} />}
+  </div>;
+}
 
-    {selected && <div className="evidence-overlay"><section className="evidence-drawer ops-editor"><header><div><span>LIVE STORY REVIEW</span><h2>뉴스 검수</h2></div><button onClick={() => setSelected(null)}><X /></button></header><label>제목<input value={selected.title} onChange={(event) => setSelected({ ...selected, title: event.target.value })} /></label><label>한 줄 결론<textarea rows={2} value={selected.oneLineSummary ?? ""} onChange={(event) => setSelected({ ...selected, oneLineSummary: event.target.value })} /></label><label>요약<textarea rows={6} value={selected.summary} onChange={(event) => setSelected({ ...selected, summary: event.target.value })} /></label><label>왜 중요한가<textarea rows={4} value={selected.whyItMatters} onChange={(event) => setSelected({ ...selected, whyItMatters: event.target.value })} /></label><label>다음 확인 포인트<textarea rows={3} value={selected.whatToWatch ?? ""} onChange={(event) => setSelected({ ...selected, whatToWatch: event.target.value })} /></label><label>불확실성<textarea rows={3} value={selected.uncertainty ?? ""} onChange={(event) => setSelected({ ...selected, uncertainty: event.target.value })} /></label><div className="ops-editor-actions"><button className="studio-secondary" onClick={() => void publishCorrection(selected)}><History size={14} /> 정정 발행</button><button className="studio-secondary" onClick={() => void updateStory(selected, "HELD")}><PauseCircle size={14} /> 보류</button><button className="studio-secondary" onClick={() => void updateStory(selected, "REVIEW")}><AlertTriangle size={14} /> 재검토</button><button className="studio-primary" onClick={() => void updateStory(selected, "APPROVED")}><Save size={14} /> 저장·승인</button></div></section></div>}
-    {notice && <div className="notice"><span>{notice}</span><button onClick={() => setNotice("")}>확인</button></div>}
+function OperationStats({ data }: { data: Snapshot }) {
+  const m = data.metrics;
+  const votes = Object.entries(m.premiumFeatureVotes30d ?? {}).sort((a, b) => b[1] - a[1]);
+  return <>
+    <section className="ops-block">
+      <h2>독자 활동</h2>
+      <p>활성 기기 {m.activeSubscriptions}대 · 방문일은 한국 날짜 기준입니다.</p>
+      <dl className="ops-numbers">{[
+        ["30일 독자", m.uniqueReaders30d], ["30일 중 2일 이상", m.returningReaders30d],
+        ["7일 중 5일 이상", m.loyalReaders7d], ["14일 중 10일 이상", m.loyalReaders14d],
+        ["30일 중 20일 이상", m.loyalReaders30d], ["30일 평균 방문일", m.averageActiveDays30d],
+        ["30일 열람", m.opens30d], ["완독", m.completed30d], ["원문 이동", m.sourceOpens30d], ["공유", m.shares30d],
+      ].map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value ?? "—"}</dd></div>)}</dl>
+      <p>최근 30일 기능 관심 표시 {m.premiumIntent30d ?? 0}건</p>
+      {votes.map(([name, value]) => <p key={name}>{topics[name] ?? name} · {value}건</p>)}
+    </section>
+    <div className="ops-columns">
+      <section className="ops-block">
+        <h2>감사 기록</h2>
+        {!data.audits.length && <p>아직 기록이 없어요.</p>}
+        {data.audits.slice(0, 8).map(row => <p key={row.id}>{row.action} · {row.actor}<br />{time(row.createdAt)}</p>)}
+      </section>
+      <section className="ops-block">
+        <h2>최근 발송 기록</h2>
+        {!data.attempts.length && <p>아직 기록이 없어요.</p>}
+        {data.attempts.slice(0, 8).map(row => <p key={row.id}>발행본 {row.editionId} · {attempts[row.state] ?? row.state} · {row.attempts}회<br />
+          {time(row.deliveredAt || row.lastAttemptAt)} {row.error}</p>)}
+      </section>
+    </div>
   </>;
 }

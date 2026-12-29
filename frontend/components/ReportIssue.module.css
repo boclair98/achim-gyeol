@@ -6,6 +6,9 @@
   overflow-wrap: anywhere;
   text-align: left;
 }
+/* Share and the report toggle stay on the same line above the full-width form. */
+.report[data-report-story] { display: contents; }
+.report[data-report-story] > div { flex-basis: 100%; min-width: 0; }
 .report button {
   display: inline-flex;
   align-items: center;
