@@ -269,6 +269,122 @@ class BriefingServiceVisibilityTest {
     }
 
     @Test
+    fun `후속 보도만 교차 확인한 앞 세 기사는 본문에 남기고 근거 있는 첫 문장을 핵심과 알림에 쓴다`() {
+        val issue = edition(today, EditorialState.PUBLISHED, 60)
+        for (id in 601L..606L) issue.addStory(story(Category.POLICY, id))
+        for ((i, item) in issue.stories.withIndex()) {
+            item.displayOrder = i + 1
+            item.title = "검사 기사 $i"
+            if (i in listOf(0, 1, 2, 6)) {
+                item.verificationStatus = VerificationStatus.DEVELOPING
+                item.claims.single().sourceIndexes = if (i == 2) "" else "0"
+                item.addClaim(NewsClaim("서로 다른 두 출처의 후속 보도입니다.", "0,1", 2))
+            }
+        }
+        `when`(editionRepository.findByBriefingDate(today)).thenReturn(issue)
+        val result = service.byDate(today)
+        assertThat(result.coreStoryIds).containsExactly(603L, 604L, 605L)
+        assertThat(result.stories.map { it.id }).containsExactly(603L, 604L, 605L, 600L, 601L, 602L, 606L)
+        assertThat(result.stories.single { it.id == 600L }.claims.map { it.sources.size }).containsExactly(1, 2)
+        assertThat(result.notification().body).isEqualTo("검사 기사 3")
+
+        // An unresolved detail outside the headline does not disqualify the lead.
+        val partial = issue.stories.first()
+        partial.claims.first().sourceIndexes = "1,0"
+        partial.claims.last().sourceIndexes = "0"
+        partial.uncertainty = "본문 2번째 문장(30일)$FIGURE_DETAIL_SUFFIX"
+        assertThat(service.byDate(today).coreStoryIds).containsExactly(600L, 603L, 604L)
+        partial.title = partial.claims.last().statement
+        assertThat(service.byDate(today).coreStoryIds).doesNotContain(600L)
+        partial.title = partial.claims.first().statement
+        partial.uncertainty = "본문 1번째 문장(30일)$FIGURE_DETAIL_SUFFIX"
+        assertThat(service.byDate(today).coreStoryIds).doesNotContain(600L)
+    }
+
+    @Test
+    fun `과거 제목의 금액은 별도의 한 줄 요약이나 약한 뒷문장으로 추천하지 않는다`() {
+        val issue = edition(today, EditorialState.PUBLISHED, 62)
+        val item = issue.stories.single().apply {
+            title = "금융위, 홍콩 ELS 불완전판매 과징금 3746억원 확정"
+            oneLineSummary = "금융위가 홍콩 ELS 판매사에 과징금 3746억원을 확정했다."
+            claims.single().apply {
+                statement = "과징금은 처음 약 4조원으로 산정됐다가 이후 약 2조원으로 줄었다."
+                sourceIndexes = "0,1"
+            }
+        }
+        `when`(editionRepository.findByBriefingDate(today)).thenReturn(issue)
+        fun checkHeld() {
+            val result = service.byDate(today)
+            assertThat(result.stories.single().title).isEqualTo(item.title)
+            assertThat(result.coreStoryIds).isEmpty()
+            assertThat(result.notification().body).isEqualTo("이날 발행한 뉴스와 출처를 확인하세요.")
+        }
+        checkHeld()
+        val amount = NewsClaim("은행과 증권사에 부과된 과징금은 3,746억 원이다.", "0", 2)
+        item.addClaim(amount)
+        checkHeld()
+        amount.sourceIndexes = "0,1"
+        val confirmed = service.byDate(today)
+        assertThat(confirmed.coreStoryIds).containsExactly(requireNotNull(item.id))
+        assertThat(confirmed.notification().body).isEqualTo(item.title)
+        assertThat(item.supportsNotification(confirmed.stories.single())).isTrue()
+        amount.statement = "범위 대조용 문장 약 3,746억 원"
+        checkHeld()
+        amount.statement = "단위 대조용 문장 3746만 원"
+        checkHeld()
+    }
+
+    @Test
+    fun `제목의 배수는 독립된 근거 문장과 값과 한정 표현이 일치할 때만 추천한다`() {
+        val issue = edition(today, EditorialState.PUBLISHED, 63)
+        val item = issue.stories.single().apply {
+            title = "독감 의심환자, 추석 앞두고 지난해보다 4배 늘어"
+            oneLineSummary = "독감 의심환자가 지난해보다 4배 늘어 방역당국이 주의를 당부했다."
+            claims.single().statement = "감시 대상은 의원급 의료기관 약 800곳이다."
+        }
+        `when`(editionRepository.findByBriefingDate(today)).thenReturn(issue)
+        val result = service.byDate(today)
+        assertThat(result.stories.single().title).isEqualTo(item.title)
+        assertThat(result.coreStoryIds).isEmpty()
+        assertThat(result.notification().body).isEqualTo("이날 발행한 뉴스와 출처를 확인하세요.")
+
+        val comparison = NewsClaim("단위 대조용 4배럴", "0,1", 2)
+        item.addClaim(comparison)
+        assertThat(item.isCoreCandidate()).isFalse()
+        comparison.statement = "범위 대조용 약 4배"
+        assertThat(item.isCoreCandidate()).isFalse()
+        comparison.statement = "표기 대조용 4.0배로"
+        assertThat(item.isCoreCandidate()).isTrue()
+        assertThat(headlineFiguresAreCited("단위 대조용 4배럴", sequenceOf("4배"))).isFalse()
+        assertThat(headlineFiguresAreCited("단어 경계 대조용 4 배송지", emptySequence())).isTrue()
+        assertThat(headlineFiguresAreCited("최대 4배로 상향", sequenceOf("위험가중치를 최대 4배로 높인다."))).isTrue()
+        assertThat(headlineFiguresAreCited("7배 증가", sequenceOf("약 7배 증가한 것으로 보도됐다."))).isFalse()
+    }
+
+    @Test
+    fun `대상만 설명하는 뒷문장은 공개 주제와 확인할 기한으로 안내하고 알림에서 제외한다`() {
+        val issue = edition(today, EditorialState.AUTO_APPROVED, 61)
+        val item = issue.stories.single().apply {
+            verificationStatus = VerificationStatus.DEVELOPING
+            title = "연장 대상에는 자금 공급과 PF 사업장 재구조화·정리 관련 금융지원이 포함된다."
+            uncertainty = "본문 1번째 문장(2027년 6월)$FIGURE_DETAIL_SUFFIX"
+            claims.single().apply {
+                statement = "금융당국이 부동산 PF 규제 완화를 2027년 6월까지 연장한다."
+                sourceIndexes = "0"
+            }
+            addClaim(NewsClaim(title, "0,1", 2))
+        }
+        `when`(editionRepository.findByBriefingDate(today)).thenReturn(issue)
+        val result = service.byDate(today)
+        assertThat(result.stories.single().title).isEqualTo("부동산 PF 규제 완화, 연장 기한 확인 중")
+        assertThat(result.stories.single().claims.last().statement).isEqualTo(item.title)
+        assertThat(result.coreStoryIds).isEmpty()
+        assertThat(result.notification().body).isEqualTo("이날 발행한 뉴스와 출처를 확인하세요.")
+        assertThat(needsHeadlineContext("연장 대상자 신청 절차 공개")).isFalse()
+        assertThat(reviewTopic(item.claims.first().statement, "금리 인하 대상에는 자영업자도 포함된다.")).isNull()
+    }
+
+    @Test
     fun `지시어와 첫 글자만 같은 고유명사는 기사 제목에 남길 수 있다`() {
         assertThat(needsHeadlineContext("이에스지 평가 기준")).isFalse()
         assertThat(needsHeadlineContext("해당화 개화 시기")).isFalse()

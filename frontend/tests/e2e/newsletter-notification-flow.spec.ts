@@ -168,3 +168,27 @@ test("bundled mail: missing fonts/photos and large text still keep every article
   await completeMail(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+test("보관 메일은 외부 사진이 응답하기 전부터 본문 끝까지 펼쳐진다", async ({ page }) => {
+  let resume!: () => void;
+  const held = new Promise<void>(resolve => { resume = resolve; });
+  let pending = 0;
+  await page.route(/^https:\/\//, async route => {
+    if (route.request().resourceType() !== "image") return route.continue();
+    pending++;
+    await held;
+    await route.abort();
+  });
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${base}mail.html`, { waitUntil: "domcontentloaded" });
+    await expect.poll(() => pending).toBeGreaterThan(0);
+    await completeMail(page);
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await completeMail(page);
+  } finally {
+    resume();
+  }
+  await page.waitForLoadState("load");
+  await completeMail(page);
+});

@@ -21,11 +21,13 @@ async function localRequestsOnly(page: Page) {
   });
 }
 
-async function accelerateRequestDeadlines(page: Page) {
-  await page.addInitScript(() => {
-    const originalTimeout = window.setTimeout.bind(window);
-    window.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => originalTimeout(handler, delay === 15_000 ? 100 : delay, ...args)) as typeof window.setTimeout;
-  });
+function accelerateNextRequestDeadline() {
+  const originalTimeout = window.setTimeout.bind(window);
+  window.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+    if (delay !== 15_000) return originalTimeout(handler, delay, ...args);
+    window.setTimeout = originalTimeout;
+    return originalTimeout(handler, 100, ...args);
+  }) as typeof window.setTimeout;
 }
 
 test.beforeEach(async ({ page }) => {
@@ -506,7 +508,7 @@ test("another tab deleting the device never reuses that identity or discards an 
 });
 
 test("an archive request deadline leaves loading and permits retry", async ({ page }) => {
-  await accelerateRequestDeadlines(page);
+  await page.addInitScript(accelerateNextRequestDeadline);
   let calls = 0;
   await page.route("**/api/briefings", route => {
     calls += 1;
@@ -522,23 +524,31 @@ test("an archive request deadline leaves loading and permits retry", async ({ pa
 });
 
 test("save and delete deadlines preserve input and identity with unknown outcomes", async ({ page }) => {
-  await accelerateRequestDeadlines(page);
+  const methods: string[] = [];
   await page.addInitScript(() => window.localStorage.setItem("achim-gyeol-device-id", "unchanged-timeout-device"));
   await page.route("**/api/reader/preferences", route => {
+    methods.push(route.request().method());
     if (route.request().method() === "GET") return route.fulfill({ json: serverSettings });
     // Hold the mocked PUT until the browser's deadline; do not simulate a failure response.
   });
-  await page.route("**/api/reader/data", () => { /* Hold the mocked DELETE too. */ });
+  await page.route("**/api/reader/data", route => { methods.push(route.request().method()); });
   await page.goto("/preferences/");
+  // A slow initial GET must not send the test down the local-only save path.
+  const save = page.getByRole("button", { name: "설정 저장", exact: true });
+  await expect(save).toBeEnabled();
+  await expect(page.getByRole("button", { name: "다시 연결", exact: true })).toHaveCount(0);
   const sports = page.locator(".choice-grid").getByRole("button", { name: "스포츠", exact: true });
   await sports.click();
-  await page.getByRole("button", { name: "설정 저장", exact: true }).click();
+  await page.evaluate(accelerateNextRequestDeadline);
+  await save.click();
   await expect(page.getByRole("status")).toContainText("반영 여부를 확인하지 못했어요");
-  await expect(page.getByRole("button", { name: "설정 저장", exact: true })).toBeEnabled();
+  await expect(save).toBeEnabled();
   await expect(sports).toHaveAttribute("aria-pressed", "false");
+  await page.evaluate(accelerateNextRequestDeadline);
   page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", { name: "전체 데이터 삭제", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("삭제 여부를 확인하지 못했어요");
+  expect(methods).toEqual(["GET", "PUT", "DELETE"]);
   await expect(page.getByRole("status")).not.toContainText("모두 삭제했습니다");
   await expect(page.getByRole("button", { name: "전체 데이터 삭제", exact: true })).toBeEnabled();
   await expect(sports).toHaveAttribute("aria-pressed", "false");

@@ -11,14 +11,14 @@ const imageUrl = "https://images.example.org/photos/2026/12/stock-market.jpg";
 const detail = "전환 중 장애에 대비해 복구 절차를 마련하고 금융권 합동 모의훈련도 실시할 예정이다.";
 const unconfirmed = "개인정보가 유출된 고객에게는 개별 통지를 마쳤다.";
 const sources = [{ publisher: "가", url: "https://a.example/1" }, { publisher: "나", url: "https://b.example/1" }];
-async function load(page: Page, path: string, headlines = titles) {
+async function load(page: Page, path: string, headlines = titles, firstDetail = "") {
   const stories = headlines.map((title, index) => ({
     id: ids[index], title, category: ["국제", "테크", "금융"][index],
-    summary: title + ". " + ["", detail, unconfirmed][index],
-    verificationStatus: index ? "VERIFIED" : "DEVELOPING", whyItMatters: "", imageUrl,
+    summary: title + ". " + [firstDetail, detail, unconfirmed][index],
+    verificationStatus: index || firstDetail ? "VERIFIED" : "DEVELOPING", whyItMatters: "", imageUrl,
     imagePublisher: "사진 제공처", sources, claims: index ? [
       { statement: index === 1 ? detail : unconfirmed, sources: sources.slice(0, index === 1 ? 2 : 1) },
-    ] : [],
+    ] : firstDetail ? [{ statement: firstDetail, sources }] : [],
   }));
   await page.route(imageUrl, route => route.fulfill({
     contentType: "image/svg+xml",
@@ -30,6 +30,36 @@ async function load(page: Page, path: string, headlines = titles) {
     : route.fulfill({ status: 204 }));
   await page.goto(path);
 }
+
+test("긴 제목 세 건이 이어져도 사진과 출처를 남기고 마지막 글자까지 보인다", async ({ page }) => {
+  // 05:05 공개 응답에서 줄바꿈을 재현한다. 길이에 따라 기사 선택을 바꾸지 않는다.
+  const long = [
+    "연장 대상에는 자금 공급과 PF 사업장 재구조화·정리 관련 금융지원이 포함된다.",
+    "경기와 강원 일부 지역에는 한파특보가 내려진 가운데 중부지방과 남부 내륙의 아침 기온은 영하 5도 안팎까지 떨어질 전망이다.",
+    "사이버 공격으로 시스템에 장애가 발생해도 필수 서비스를 이용할 수 있도록 대체 수단과 긴급 복구 체계도 강화한다.",
+  ];
+  await page.clock.setFixedTime(new Date("2026-12-29T08:00:00+09:00"));
+  await load(page, "/", long);
+  const headings = page.locator(".front-story h3");
+  await expect(headings).toHaveText(long);
+  await page.locator(".front-story img").evaluateAll(photos =>
+    Promise.all(photos.map(photo => (photo as HTMLImageElement).decode())));
+  await page.evaluate(() => document.fonts.ready);
+  for (const [width, height] of [[360, 800], [390, 844], [393, 659], [768, 1024], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    const bounds = await headings.evaluateAll(titles => titles.map(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const rect = range.getBoundingClientRect();
+      return { bottom: rect.bottom, font: parseFloat(getComputedStyle(el).fontSize), right: rect.right };
+    }));
+    expect.soft(Math.max(...bounds.map(b => b.bottom)), String(width)).toBeLessThanOrEqual(height);
+    expect(Math.min(...bounds.map(b => b.font))).toBeGreaterThanOrEqual(19);
+    expect(Math.max(...bounds.map(b => b.right))).toBeLessThanOrEqual(width);
+    await expect(page.locator(".front-story img:visible")).toHaveCount(3);
+    await expect(page.getByText("사진 사진 제공처", { exact: true })).toHaveCount(3);
+  }
+});
 
 test("발행일 아래에서 다음 정기 알림을 한 번만 안내하고 세 번째 제목을 유지한다", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-12-29T08:00:00+09:00"));
@@ -97,6 +127,17 @@ test("홈 세 번째 기사에서 전체판, 알림 순서로 화면을 읽고 �
   }
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/briefing\/?\?date=2026-12-29$/);
+});
+
+test("두 열에서 첫 기사에 근거 있는 설명과 사진이 함께 있어도 전체판 링크가 보인다", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const secondary = "공영버스 이용자는 기존처럼 교통카드를 차량 단말기에 접촉하면 요금 없이 이용할 수 있다.";
+  await load(page, "/", ["신안군, 2027년부터 공영버스 전면 무료화", "11월 은행 주담대 금리 7개월 만에 하락", "라이칭더, 트럼프의 ‘대만은 중국 일부’ 발언에 반박"], secondary);
+  const first = page.locator(".front-story").first();
+  await expect(first.getByText(secondary)).toBeVisible();
+  await first.locator("img").evaluate(photo => (photo as HTMLImageElement).decode());
+  await page.evaluate(() => document.fonts.ready);
+  await expect(page.getByRole("link", { name: /전체 뉴스 읽기/ })).toBeInViewport({ ratio: 1, timeout: 1800 });
 });
 
 test("홈 첫 화면에서 전체 목록에 접근하고 넓은 지면에는 두 매체가 뒷받침한 후속 문장만 싣는다", async ({ page }) => {

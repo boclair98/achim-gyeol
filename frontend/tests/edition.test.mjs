@@ -64,6 +64,14 @@ test("두 화면 모두 발행일과 공유 미리보기의 ID가 과거 해시�
   }
 });
 
+test("버전이 바뀔 수 있는 워커 자체는 일반 정적 파일처럼 저장하지 않는다", async () => {
+  const config = await readFile(new URL("../nginx.conf.template", import.meta.url), "utf8");
+  const block = config.match(/location\s*=\s*\/sw\.js\s*\{([\s\S]*?)\n\s*\}/)?.[1];
+  assert.ok(block);
+  assert.match(block, /add_header\s+Cache-Control\s+"[^"]*\bno-store\b/);
+  assert.match(block, /add_header\s+CDN-Cache-Control\s+"no-store"/);
+});
+
 test("공유 제목은 공개 HTTP/1.1 요청으로 받고 426 응답도 원래 제목으로 복구한다", async () => {
   const config = await readFile(new URL("../nginx.conf.template", import.meta.url), "utf8");
   const block = config.match(/location\s*=\s*\/_article-preview\s*\{([\s\S]*?)\n\s*\}/)?.[1];

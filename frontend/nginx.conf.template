@@ -116,7 +116,9 @@ server {
     types { application/manifest+json webmanifest; }
   }
   location = /sw.js {
-    add_header Cache-Control "no-cache";
+    # The worker points at a new asset manifest on each static export.
+    add_header Cache-Control "no-cache, no-store, max-age=0, must-revalidate" always;
+    add_header CDN-Cache-Control "no-store" always;
   }
 
   # This is a static Next export. A missing page or photo must never be

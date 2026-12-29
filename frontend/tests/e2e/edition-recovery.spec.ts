@@ -51,8 +51,9 @@ test("홈은 한국 자정과 발행 시각이 지난 뒤 한 번씩만 확인�
 test("워커 교체와 다음 판 발행이 겹쳐도 닫아 둔 신고 초안과 선택을 잃지 않는다", async ({ page }) => {
   await page.addInitScript(() => {
     const worker = Object.assign(new EventTarget(), {
-      controller: {}, async getRegistration() {}, async register(path: string) {
+      controller: {}, async getRegistration() {}, async register(path: string, options?: RegistrationOptions) {
         document.documentElement.dataset.worker = path;
+        document.documentElement.dataset.updateCache = options?.updateViaCache;
       },
     });
     Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: worker });
@@ -74,7 +75,8 @@ test("워커 교체와 다음 판 발행이 겹쳐도 닫아 둔 신고 초안�
   await expect(detail).toHaveValue("작성 중인 내용");
   await expect(selected).toBeChecked();
   expect(requests).toBe(1);
-  await expect.poll(() => page.evaluate(() => document.documentElement.dataset.worker)).toBe("/sw.js?v=17");
+  await expect.poll(() => page.evaluate(() => document.documentElement.dataset.worker)).toBe("/sw.js?v=18");
+  expect(await page.evaluate(() => document.documentElement.dataset.updateCache)).toBe("none");
 });
 
 test("오프라인 기사에는 마지막 저장 시각과 정정 한계를 알리고 새로 확인할 때는 중복을 막는다", async ({ page }) => {

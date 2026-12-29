@@ -2,6 +2,11 @@
 
 ## 2026년 12월 30일 · 편집 결정과 수신 동의 보존
 
+- **주요 뉴스와 알림 제목** — [근거 판정](src/main/kotlin/kr/briefly/service/ReaderEvidence.kt)에서 첫 문장에 직접 연결된 독립 매체가 두 곳 이상인지 확인한다. 첫 문장이 없거나 대조가 끝나지 않았다면 뒤 문장에 근거가 많아도 주요 뉴스로 내보내지 않는다. 제목이 후속 문장에서 왔다면 그 문장도 대조한다. 부수적인 설명만 확인 중이면 기존 편집 순서를 유지한다. 이 판정은 저장된 기사나 출처를 바꾸지 않는다. [공개 응답 회귀 검사](src/test/kotlin/kr/briefly/service/BriefingServiceVisibilityTest.kt)에 같은 발행판 안에서 두 경우를 함께 넣었다.
+- **과거 기사의 금액과 배수** — 제목의 수치를 [원고 대조와 같은 단위로 해석](src/main/kotlin/kr/briefly/service/EditorialEvidence.kt)하고 실제로 근거가 연결된 문장에 있는지 확인한다. 앞 문장의 근거나 전체 원문 수를 별도 수치의 증거로 쓰지 않는다. ‘4배’는 ‘약 4배’, 부피 단위 ‘4배럴’과 구별한다. 원문을 새로 수집해 검증한 결과와는 구분한다. 보도 시점의 기록은 공개판에서 유지하고, 저장된 근거로 대조할 수 없는 제목은 다시 추천하거나 발송하지 않는다.
+
+- **수집 재시도** — 같은 보도일의 [기관 RSS·GDELT](src/main/kotlin/kr/briefly/integration/AdditionalNewsProviders.kt)에서 실패했거나 결과가 없었던 항목은 다음 수집 때 다시 읽는다. 성공한 기관과 분야는 같은 보도일 동안 재사용한다. 검색어마다 같은 실패 요청을 반복하지 않으며, 보도일이 바뀌면 지난 캐시를 비운다. 발행본 저장, API 사용 한도와 정시 발송 정책은 유지한다. GDELT에서 금융과 경제처럼 날짜·요청 분야·건수 제한이 같은 경우에는 실제 요청을 한 번만 보낸다.
+- **외부 응답** — 기관 RSS 여섯 곳에서 읽은 XML 중 가장 큰 응답은 약 2.0MiB였다. 이 서비스에서는 뉴스 검색·기관 RSS·GDELT의 단일 응답을 4MiB까지 읽는다. [Spring RestClient](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html)의 응답 상태와 [JDK 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/InputStream.html)의 실제 읽은 바이트 수를 대조한다. 초과하면 해당 응답을 통째로 건너뛰고 나머지 공급원의 처리를 이어 간다. 수집 단계별 시작·완료는 보도일과 건수로 추적하며, 공급자의 응답 본문과 인증값은 남기지 않는다.
 - **발행** — 새벽 자동 재수집과 최종화는 아직 편집자가 손대지 않은 자동 판만 교체한다. 기사가 없는 지연 안내판은 재수집한다. 편집자가 보류·검토·승인·발행한 판과 개별 기사, 정정·직접 수정 이력은 강제 수집으로도 해제하지 않는다. 과거 수량 기준으로만 보류된 판은 기존 복구 경로를 유지한다.
 - **브라우저의 검수 요청** — [WebConfig](src/main/kotlin/kr/briefly/config/WebConfig.kt)는 설정한 웹 출처에서 `/api/admin/editorial/stories/{id}`에 필요한 PATCH를 허용한다. nginx가 내부 API 호스트로 전달할 때도 브라우저 출처는 공개 웹 주소다. [허용·거부 검사](src/test/kotlin/kr/briefly/config/EditorialCorsTest.kt)에서 허용된 출처, 다른 출처, 관리자 인증 누락을 구별한다. [Spring MVC 문서](https://docs.spring.io/spring-framework/reference/web/webmvc-cors.html)
 - **저장** — 외부 수집 전에 먼저 확인하고 저장 직전에는 같은 날짜의 발행판을 잠가 다시 확인한다. 정정·보류가 먼저 반영되면 수집 결과를 폐기한다. 공급원·요약 응답을 기다리며 발행판 잠금을 유지하지 않는다. 실패 안내도 편집된 판을 바꾸지 않는다.

@@ -157,7 +157,10 @@ export function BriefingApp() {
 function NewsFront({ briefing, date }: { briefing: Briefing; date: string }) {
   const stories = coreStories(briefing);
   if (!stories.length) return <p className="edition-retry">추가 확인이 필요한 뉴스는 전체 목록에서 확인할 수 있어요.</p>;
-  return <ol className="issue-leads" data-count={stories.length}>
+  // Reserve full title width on small screens without waiting for fonts
+  // or measuring after paint. This never changes selection or title text.
+  const long = stories.length === 3 && stories.reduce((sum, story) => sum + story.title.length, 0) > 96;
+  return <ol className="issue-leads" data-count={stories.length} data-long={long || undefined}>
     {stories.map((story, index) => <li key={story.id}>
       <FrontStory story={story} date={date} index={index} />
     </li>)}

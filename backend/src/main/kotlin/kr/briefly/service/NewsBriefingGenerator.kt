@@ -345,6 +345,8 @@ class NewsBriefingGenerator(
                 .firstOrNull { it.isNotEmpty() }.orEmpty()
                 .onEach { it.claims.size }
         }.orEmpty()
+        log.info("Morning collection started: coverageDate={}, providers={}", coverageDate, newsProviders.size)
+        newsProviders.forEach { it.beginCollection(coverageDate) }
         summaryCache.prepare(briefingDate)
         val usage = GenerationUsage()
         var collectedCount = 0
@@ -370,6 +372,10 @@ class NewsBriefingGenerator(
             maxPerCategory = maxCandidatesPerCategory,
             maxTotal = maxAiCandidates,
             tieRotation = coverageDate.toEpochDay().toInt(),
+        )
+        log.info(
+            "Morning collection completed: coverageDate={}, collected={}, candidates={}",
+            coverageDate, collectedCount, aiCandidates.size,
         )
         val evaluations = evaluateCandidates(aiCandidates, summarizer, previousStories, usage)
         log.info(
@@ -681,8 +687,10 @@ class NewsBriefingGenerator(
         return collectArticlesForDate(coverageDate, zone, searchMaxPages) { start ->
             runCatching { provider.searchForDate(query, coverageDate, zone, display = 100, start = start) }
                 .onFailure {
-                    warningSink += "${provider.javaClass.simpleName}: ${it.message.orEmpty()}".take(320)
-                    log.warn("News provider failed: query={}, start={}, message={}", query, start, it.message)
+                    val name = provider.javaClass.simpleName
+                    val type = it.javaClass.simpleName
+                    warningSink += "$name: $type"
+                    log.warn("News provider failed: provider={}, start={}, error={}", name, start, type)
                 }
                 .getOrDefault(emptyList())
         }

@@ -22,11 +22,14 @@ export function prepareArticle(story: Story) {
     }
   }
 
-  // A verified sentence can also be the fallback headline of an old issue.
-  // Keep its original citation in reach, without repeating it as a paragraph.
+  // When an exact sentence becomes the headline, move its citations too.
+  // A generic legacy warning cannot identify which number needed review.
   const title = story.title.trim();
+  const unresolvedNumber = /\d/u.test(title) && article.cautions.some(text =>
+    /일부 수치는 두 출처에서 값·단위·범위 표현까지|어느 항목인지 개별 기록/u.test(text));
   const eligible = article.body.length > 1 && article.body.includes(title)
-    && !story.corrections?.length && !reviews.has(title) && !/\d|한도|상한|이상|이하|다만|제외|조건|예외/u.test(title)
+    && !story.corrections?.length && !reviews.has(title) && !unresolvedNumber
+    && !/한도|상한|이상|이하|이내|미만|초과|다만|제외|조건|예외/u.test(title)
     && (story.verificationStatus === "VERIFIED" || story.verificationStatus === "DEVELOPING");
   const titleReference = eligible
     ? claims.findIndex(claim => claim.text === title && new Set(claim.sources.map(link => link.href)).size >= 2)

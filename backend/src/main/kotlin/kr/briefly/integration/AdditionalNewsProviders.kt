@@ -26,7 +26,7 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import javax.xml.parsers.DocumentBuilderFactory
 
-private data class GdeltSearchProfile(val name: String, val categories: String)
+private data class GdeltRequest(val date: LocalDate, val categories: String, val limit: Int)
 
 @Component
 @ConditionalOnExpression(
@@ -48,7 +48,11 @@ class GdeltNewsClient(
             setReadTimeout(Duration.ofSeconds(readTimeoutSeconds.coerceIn(10, 90)))
         })
         .build()
-    private val cache = ConcurrentHashMap<Pair<LocalDate, String>, List<CollectedArticle>>()
+    private val cache = ConcurrentHashMap<GdeltRequest, List<CollectedArticle>>()
+
+    override fun beginCollection(coverageDate: LocalDate) {
+        cache.entries.removeIf { it.key.date != coverageDate || it.value.isEmpty() }
+    }
 
     override fun search(query: String, display: Int, start: Int): List<CollectedArticle> {
         val zone = ZoneId.of("Asia/Seoul")
@@ -63,29 +67,35 @@ class GdeltNewsClient(
         start: Int,
     ): List<CollectedArticle> {
         if (start > 1) return emptyList()
-        val profile = profileFor(query) ?: return emptyList()
-        return cache.computeIfAbsent(coverageDate to profile.name) {
-            fetchImportantStories(profile, coverageDate, zone, display)
+        val categories = categoriesFor(query) ?: return emptyList()
+        // Finance and economy use the same provider filter.
+        val key = GdeltRequest(coverageDate, categories, display.coerceIn(1, 100))
+        return try {
+            cache.computeIfAbsent(key) { fetchImportantStories(it, zone) }
+        } catch (failure: Exception) {
+            // Keep one warning per profile without retrying for every search term.
+            cache.putIfAbsent(key, emptyList())
+            throw failure
         }
     }
 
     private fun fetchImportantStories(
-        profile: GdeltSearchProfile,
-        coverageDate: LocalDate,
+        request: GdeltRequest,
         zone: ZoneId,
-        display: Int,
     ): List<CollectedArticle> {
+        val coverageDate = request.date
         val response = client.get().uri {
             it.path("/api/v2/stories")
                 .queryParam("date", coverageDate)
-                .queryParam("category", profile.categories)
+                .queryParam("category", request.categories)
                 .queryParam("article_count_min", minimumArticleCount.coerceAtLeast(2))
                 .queryParam("confidence_profile", "balanced")
                 .queryParam("collapse_duplicates", true)
                 .queryParam("sort", "significance")
-                .queryParam("limit", display.coerceIn(1, 100))
+                .queryParam("limit", request.limit)
                 .build()
-        }.retrieve().body(String::class.java) ?: return emptyList()
+        }.readNewsBody()
+        if (response.isEmpty()) return emptyList()
         val root = mapper.readTree(response)
         if (!root.path("success").asBoolean(false)) return emptyList()
 
@@ -140,34 +150,32 @@ class GdeltNewsClient(
         }.distinctBy(CollectedArticle::originalUrl)
     }
 
-    private fun profileFor(query: String): GdeltSearchProfile? = when {
+    private fun categoriesFor(query: String): String? = when {
         listOf("국제", "외교", "안보", "미국", "중국", "일본", "유럽", "전쟁", "휴전", "제재", "정상회담", "선거", "중동", "우크라이나", "러시아", "국제기구", "기후 협약", "북한", "한반도", "아시아", "태평양")
-            .any(query::contains) -> GdeltSearchProfile(
-            "global",
+            .any(query::contains) ->
             "POLITICAL,ECONOMIC,CORPORATE,TECHNOLOGY,INFRASTRUCTURE,ENVIRONMENT,HEALTH,INFORMATION," +
-                "Battles,Protests,Riots,Explosions/Remote violence,Violence against civilians,Strategic developments",
-        )
-        listOf("금융", "금융위원회", "금융감독원", "한국은행", "은행", "대출", "가계부채", "증시", "환율", "보험", "연금", "가상자산", "코인", "ETF", "공모주", "배당", "채권", "개인신용", "부동산PF", "금융시장")
-            .any(query::contains) -> GdeltSearchProfile("finance", "ECONOMIC,CORPORATE")
-        listOf("금리", "물가", "환율", "증시", "금융", "금융위원회", "금융감독원", "한국은행", "은행", "대출", "가계부채", "부동산", "기업", "실적", "수출", "고용", "소비", "스타트업", "투자", "인수", "제조업", "무역", "관세", "공급망", "자동차", "조선", "반도체")
-            .any(query::contains) -> GdeltSearchProfile("economy", "ECONOMIC,CORPORATE")
+                "Battles,Protests,Riots,Explosions/Remote violence,Violence against civilians,Strategic developments"
+        listOf(
+            "금융", "금융위원회", "금융감독원", "한국은행", "은행", "대출", "가계부채", "증시", "환율", "보험", "연금",
+            "가상자산", "코인", "ETF", "공모주", "배당", "채권", "개인신용", "부동산PF", "금융시장", "금리", "물가",
+            "부동산", "기업", "실적", "수출", "고용", "소비", "스타트업", "투자", "인수", "제조업", "무역",
+            "관세", "공급망", "자동차", "조선", "반도체",
+        ).any(query::contains) -> "ECONOMIC,CORPORATE"
         listOf("AI", "인공지능", "반도체", "배터리", "보안", "해킹", "과학", "우주", "바이오", "플랫폼", "모빌리티", "로봇", "양자컴퓨팅", "생성형", "클라우드", "데이터센터", "통신", "5G", "6G", "디지털 전환")
-            .any(query::contains) -> GdeltSearchProfile("technology", "TECHNOLOGY,INFORMATION,INFRASTRUCTURE")
+            .any(query::contains) -> "TECHNOLOGY,INFORMATION,INFRASTRUCTURE"
         listOf("사건", "사고", "재난", "법원", "수사", "의료", "보건", "교육", "노동", "교통", "안전", "저출생", "고령화", "인구", "소비자", "생활법률", "장애인", "돌봄", "임대차", "지역사회")
-            .any(query::contains) -> GdeltSearchProfile(
-            "society",
-            "CRIME,HEALTH,DEMOGRAPHIC,INFRASTRUCTURE,ENVIRONMENT,Violence against civilians,Protests",
-        )
+            .any(query::contains) ->
+            "CRIME,HEALTH,DEMOGRAPHIC,INFRASTRUCTURE,ENVIRONMENT,Violence against civilians,Protests"
         listOf("날씨", "식품", "리콜", "건강", "질병", "주거", "요금", "환경", "기후", "여행", "재난 안전", "시험", "자격증", "커리어", "워라밸", "육아", "반려동물", "식음료", "생활용품")
-            .any(query::contains) -> GdeltSearchProfile("life", "HEALTH,ENVIRONMENT,INFRASTRUCTURE,DEMOGRAPHIC")
+            .any(query::contains) -> "HEALTH,ENVIRONMENT,INFRASTRUCTURE,DEMOGRAPHIC"
         listOf("프로야구", "축구", "농구", "배구", "국가대표", "올림픽", "월드컵", "스포츠", "경기 결과", "이적", "부상", "테니스", "골프", "격투기", "기록", "우승", "결승", "프로스포츠", "메달")
-            .any(query::contains) -> GdeltSearchProfile("sports", "SPORTS")
+            .any(query::contains) -> "SPORTS"
         listOf("LCK", "e스포츠", "리그오브레전드", "발로란트", "오버워치", "PUBG", "배틀그라운드", "MSI", "월즈", "게임 업데이트", "패치", "스트리머")
-            .any(query::contains) -> GdeltSearchProfile("esports", "SPORTS,TECHNOLOGY")
+            .any(query::contains) -> "SPORTS,TECHNOLOGY"
         listOf("영화", "드라마", "음악", "공연", "출판", "전시", "방송", "콘텐츠", "문화재", "웹툰", "애니", "패션", "유명인", "K팝", "저작권", "글로벌 투어")
-            .any(query::contains) -> GdeltSearchProfile("culture", "ENTERTAINMENT,CULTURE")
+            .any(query::contains) -> "ENTERTAINMENT,CULTURE"
         listOf("정부", "정책", "국회", "법안", "복지", "대통령", "국무회의", "세제", "예산", "지방자치", "행정", "공공기관", "청년", "연금", "규제")
-            .any(query::contains) -> GdeltSearchProfile("policy", "POLITICAL,ECONOMIC,DEMOGRAPHIC")
+            .any(query::contains) -> "POLITICAL,ECONOMIC,DEMOGRAPHIC"
         else -> null
     }
 
@@ -201,7 +209,7 @@ private fun rssFetcher(readTimeoutSeconds: Long): (String) -> ByteArray {
         .build()
     // Some XML endpoints omit the HTTP charset. Let the XML parser apply
     // the declaration (or the XML default) instead of a Latin-1 text fallback.
-    return { url -> client.get().uri(URI(url)).retrieve().body(ByteArray::class.java) ?: byteArrayOf() }
+    return { url -> client.get().uri(URI(url)).readNewsBody() }
 }
 
 /**
@@ -234,7 +242,12 @@ class OfficialRssNewsClient internal constructor(
     ) : this(officialFeeds + parseExtraFeeds(extraFeeds), rssFetcher(readTimeoutSeconds))
 
     private val log = LoggerFactory.getLogger(javaClass)
-    private val cache = ConcurrentHashMap<LocalDate, List<Pair<OfficialFeed, List<CollectedArticle>>>>()
+    private val cache = ConcurrentHashMap<Pair<LocalDate, OfficialFeed>, List<CollectedArticle>>()
+
+    override fun beginCollection(coverageDate: LocalDate) {
+        // A failed agency should not invalidate other agencies' usable reports.
+        cache.entries.removeIf { it.key.first != coverageDate || it.value.isEmpty() }
+    }
 
     override fun search(query: String, display: Int, start: Int): List<CollectedArticle> {
         val zone = ZoneId.of("Asia/Seoul")
@@ -251,10 +264,9 @@ class OfficialRssNewsClient internal constructor(
         if (start > 1) return emptyList()
         val profile = profileFor(query) ?: return emptyList()
         val terms = query.split(' ').filter { it.length >= 2 }
-        val matches = cache.computeIfAbsent(coverageDate) {
-            feeds.map { feed -> feed to fetchFeed(feed, coverageDate, zone) }
-        }.filter { (feed) -> profile in feed.profiles }
-            .map { (feed, articles) ->
+        val matches = feeds.filter { profile in it.profiles }
+            .map { feed ->
+                val articles = cache.computeIfAbsent(coverageDate to feed) { fetchFeed(feed, coverageDate, zone) }
                 // A ministry publishes on many subjects. Never offer its entire feed
                 // to every query. Explicitly configured feeds keep their profile contract.
                 articles.filter { article ->

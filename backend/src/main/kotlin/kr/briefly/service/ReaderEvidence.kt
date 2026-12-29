@@ -8,7 +8,7 @@ import java.time.ZoneId
 
 // Older editions retained the warning, but not the source snippets or the individual failed checks.
 // Keep possible numbers distinct from an identified mismatch in a newly checked article.
-private val candidateNumber = Regex("""(?:(?:약|최대|최소)\s*)?[+−-]?\d[\d,]*(?:[.·]\d+)?(?:\s*[조억만천백십](?:\s*\d+)?)?\s*(?:%[pP]?|포인트|위안|달러|엔|유로|원|명|가구|건|곳|개월|개국|개사|개교|개|대|표|시간|년|세대|세|살|월|일|주일|회|톤|배럴)?""")
+private val candidateNumber = Regex("""(?:(?:약|최대|최소)\s*)?[+−-]?\d[\d,]*(?:[.·]\d+)?(?:\s*[조억만천백십](?:\s*\d+)?)?\s*(?:%[pP]?|포인트|위안|달러|엔|유로|원|명|가구|건|곳|개월|개국|개사|개교|개|대|표|시간|년|세대|세|살|월|일|주일|회|톤|배럴|$multiplierUnit)?""")
 
 private fun NewsStory.hasLegacyFigureWarning() = uncertainty.orEmpty().contains(FIGURE_CAUTION)
 
@@ -45,10 +45,19 @@ private fun NewsStory.citedIndexes(claim: NewsClaim): List<Int> {
 internal fun NewsStory.directSources(claim: NewsClaim, available: List<SourceResponse>): List<SourceResponse> =
     citedIndexes(claim).mapNotNull(available::getOrNull)
 
-// A topic label remains provisional even when an older import no longer
-// carries the draft's warning. The other sentences may still be well sourced.
-internal fun NewsStory.isCoreCandidate(): Boolean =
-    !holdHeadline() && !title.trimEnd().endsWith(" 확인 중") && claims.any { citedIndexes(it).size >= 2 }
+// A secondary fact must not substitute for a missing lead. Keep articles
+// with unresolved supporting details readable in the full edition.
+internal fun NewsStory.isCoreCandidate(): Boolean {
+    if (title.isBlank() || holdHeadline() || title.trimEnd().endsWith(" 확인 중") || needsHeadlineContext(title)) return false
+    val first = claims.firstOrNull { it.displayOrder == 1 } ?: return false
+    val review = figureReview()?.bySentence.orEmpty()
+    fun supported(claim: NewsClaim) = claim.statement.isNotBlank() &&
+        review[claim.displayOrder].isNullOrEmpty() && citedIndexes(claim).size >= 2
+    if (!supported(first)) return false
+    val headline = normalizedEditorialText(title)
+    if (claims.any { it !== first && normalizedEditorialText(it.statement) == headline && !supported(it) }) return false
+    return headlineFiguresAreCited(title, claims.asSequence().filter(::supported).map { it.statement })
+}
 
 internal fun NewsStory.supportsNotification(lead: StoryResponse): Boolean {
     if (title != lead.title || verificationStatus != lead.verificationStatus || !isCoreCandidate()) return false
@@ -81,7 +90,7 @@ private val headlineQualifiers = setOf(
 private val durationValue = Regex("""\d+\s*(?:시간|분간|일간|주간)""")
 private val caseCount = Regex("""\d+\s*건""")
 private val indirectStart = Regex(
-    """^(?:(?:양측|그들|이에|그는|이는|이들은|당시|해당|이후|이번에도|이 가운데|이 중|이 같은|이 조치|양 정상|두 정상)""" +
+    """^(?:(?:양측|그들|이에|그는|이는|이들은|당시|해당|이후|이번에도|이 가운데|이 중|이 같은|이 조치|양 정상|두 정상|연장 대상)""" +
         """(?:은|는|이|가|을|를|의|도|만|과|와|에|에서|으로|로|부터|까지|에는|에도|으로는|로는)?|""" +
         """이번 (?:연장|인하|인상|결정|조정|조치|합의|발표|회담|개편|변경|수사|조사|논의|지원|대책|회의)[은는이가로을를의도])""" +
         """(?=$|[\s,.:…·])""",
@@ -96,7 +105,7 @@ private val periodTopic = Regex("""^[가-힣A-Za-z·]+[이가은는] ([가-힣A-
 private val meetingTopic = Regex("""^([가-힣]{2,8}) 정상[이은] .{0,100}회담[을이]""")
 
 internal fun reviewTopic(first: String, context: String): String? {
-    if (context.startsWith("이번 연장")) {
+    if (context.startsWith("이번 연장") || (context.startsWith("연장 대상") && needsHeadlineContext(context))) {
         val objectName = periodTopic.find(first)?.groupValues?.get(1) ?: return null
         return "$objectName, 연장 기한 확인 중"
     }

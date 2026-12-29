@@ -94,8 +94,11 @@ internal fun resolveCitedFacts(facts: List<AiFact>, articleCount: Int): List<Cit
 }
 
 private const val amount = """\d+(?:,\d{3})*(?:\.\d+)?"""
+// A multiplier may be followed by a particle or a qualifier. Avoid treating
+// the first syllable of 배송지 as a unit, or confusing a ratio with 배럴.
+internal const val multiplierUnit = """배(?=$|[^\p{L}\p{N}]|가|나|는|다|도|로|를|만큼|씩|에|의|이|인|였|입|까지|미만|초과|정도|내외|안팎|넘)"""
 private val numericFigure = Regex(
-    """(?<![A-Za-z\p{N}.,+−-])([+−-]?$amount(?:\s*[조억만천백십](?:\s*$amount)?)*)(여?)\s*(%\s*[pP]|%\s*포인트|퍼센트\s*포인트|%|퍼센트|포인트|점|달러|유로|위안|엔|원|명|가구|건|곳|개월|개국|개사|개교|개|대|표|시간|년|세대|세|살|월|일(?!본)|주일|회|톤|배럴)(?![A-Za-z0-9])""",
+    """(?<![A-Za-z\p{N}.,+−-])([+−-]?$amount(?:\s*[조억만천백십](?:\s*$amount)?)*)(여?)\s*(%\s*[pP]|%\s*포인트|퍼센트\s*포인트|%|퍼센트|포인트|점|달러|유로|위안|엔|원|명|가구|건|곳|개월|개국|개사|개교|개|대|표|시간|년|세대|세|살|월|일(?!본)|주일|회|톤|배럴|$multiplierUnit)(?![A-Za-z0-9])""",
 )
 private val amountPart = Regex("""$amount|[천백십조억만]""")
 private val magnitude = mapOf(
@@ -227,6 +230,19 @@ private fun figures(text: String): Set<Figure> {
         // Unknown unit sequences can only corroborate their literal form, never a partial number.
         Figure(signed.stripTrailingZeros(), if (absolute == null) "$amountText$unit" else unit, qualifiers)
     }.toSet()
+}
+
+// An archived edition can retain the summary and an older estimate as its
+// only cited fact. Reuse the same units and qualifiers as the draft check.
+internal fun headlineFiguresAreCited(headline: String, statements: Sequence<String>): Boolean {
+    if (headline.none(Char::isDigit)) return true
+    val missing = figures(headline).toMutableSet()
+    if (missing.isEmpty()) return true
+    for (statement in statements) {
+        missing.removeAll(figures(statement))
+        if (missing.isEmpty()) return true
+    }
+    return false
 }
 
 /**

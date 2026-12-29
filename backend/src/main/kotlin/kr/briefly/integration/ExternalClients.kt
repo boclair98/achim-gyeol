@@ -2,6 +2,7 @@ package kr.briefly.integration
 
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression
+import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.http.client.SimpleClientHttpRequestFactory
 import org.springframework.stereotype.Component
 import org.springframework.web.client.RestClient
@@ -9,6 +10,7 @@ import org.springframework.web.util.HtmlUtils
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.net.URI
+import java.net.http.HttpClient
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.Duration
@@ -44,7 +46,24 @@ data class AiSummary(
     val plainExplanation: String,
 )
 
+private const val MAX_NEWS_BYTES = 4 * 1024 * 1024
+
+// The payload must be complete before it reaches an XML or JSON parser.
+// Content-Length may be missing, and error pages are not article data.
+internal fun RestClient.RequestHeadersSpec<*>.readNewsBody(): ByteArray =
+    exchange { _, response ->
+        check(response.statusCode.is2xxSuccessful) { "뉴스 공급원 HTTP ${response.statusCode.value()}" }
+        val tooLarge = "뉴스 공급원 응답이 4 MiB를 초과했습니다."
+        check(response.headers.contentLength <= MAX_NEWS_BYTES) { tooLarge }
+        val bytes = response.body.readNBytes(MAX_NEWS_BYTES + 1)
+        check(bytes.size <= MAX_NEWS_BYTES) { tooLarge }
+        bytes
+    } ?: byteArrayOf()
+
 interface NewsProvider {
+    // Called once after deciding that an edition really needs collection.
+    fun beginCollection(coverageDate: LocalDate) = Unit
+
     fun search(query: String, display: Int = 100, start: Int = 1): List<CollectedArticle>
 
     fun searchForDate(
@@ -73,7 +92,11 @@ class NaverNewsClient(
     @Value("\${app.news.naver.base-url:https://naverapihub.apigw.ntruss.com}") baseUrl: String,
 ) : NewsProvider {
     private val mapper = jacksonObjectMapper()
-    private val client = RestClient.builder().baseUrl(baseUrl).build()
+    private val client = RestClient.builder().baseUrl(baseUrl)
+        .requestFactory(JdkClientHttpRequestFactory(
+            HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build(),
+        ).apply { setReadTimeout(Duration.ofSeconds(20)) })
+        .build()
 
     override fun search(query: String, display: Int, start: Int): List<CollectedArticle> {
         val responseBody = client.get()
@@ -87,9 +110,8 @@ class NaverNewsClient(
             }
             .header("X-NCP-APIGW-API-KEY-ID", clientId)
             .header("X-NCP-APIGW-API-KEY", clientSecret)
-            .retrieve()
-            .body(String::class.java)
-            ?: return emptyList()
+            .readNewsBody()
+        if (responseBody.isEmpty()) return emptyList()
         val root = mapper.readTree(responseBody)
 
         return root.path("items").mapNotNull { item ->

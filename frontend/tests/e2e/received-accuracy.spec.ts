@@ -73,6 +73,43 @@ for (const reader of readers) {
     await expect(reference).toBeFocused();
   });
 
+  test(reader.name + "에서 숫자까지 같은 제목은 두 출처를 연결하고 별도의 날짜 경고는 그대로 둔다", async ({ page }) => {
+    const title = "경기와 강원 일부 지역에는 한파특보가 내려진 가운데 중부지방과 남부 내륙의 아침 기온은 영하 5도 안팎까지 떨어질 전망이다.";
+    const lead = "30일 아침 최저기온이 영하 11도까지 내려갈 것으로 예보됐다.";
+    const row = await openList(page, reader, {
+      title, oneLineSummary: title, summary: lead + " " + title,
+      claims: [
+        { statement: lead, sources: sources.slice(0, 1), reviewFigures: ["30일"] },
+        { statement: title, sources, reviewFigures: [] },
+      ],
+    });
+    const article = await readArticle(page, row);
+    const body = article.locator("[data-article-body]");
+    await expect(body).toContainText(lead);
+    await expect(body).not.toContainText(title, { timeout: 1500 });
+    await expect(body.getByRole("button", { name: /30일/ })).toBeVisible();
+    const reference = article.getByRole("button", { name: "제목 근거 2건 보기" });
+    await reference.press("Enter");
+    const claim = article.locator("li").filter({ has: page.getByText(title, { exact: true }) });
+    await expect(claim).toBeFocused();
+    await claim.getByRole("button", { name: "제목으로 돌아가기" }).click();
+    await expect(reference).toBeFocused();
+  });
+
+  test(reader.name + "에서 제목 자체의 수치가 확인 중이면 해당 문장과 안내를 함께 남긴다", async ({ page }) => {
+    const title = "30일 아침 최저기온이 영하 11도까지 내려갈 것으로 예보됐다.";
+    const other = "제주에는 밤부터 비나 눈이 내릴 것으로 예보됐다.";
+    const row = await openList(page, reader, {
+      title, summary: title + " " + other,
+      claims: [{ statement: title, sources, reviewFigures: ["30일"] }, { statement: other, sources }],
+    });
+    const article = await readArticle(page, row);
+    const body = article.locator("[data-article-body]");
+    await expect(body).toContainText(title);
+    await expect(body.getByRole("button", { name: /30일/ })).toBeVisible();
+    await expect(article.getByRole("button", { name: /제목 근거/ })).toHaveCount(0);
+  });
+
   test(reader.name + "에서 확인 중인 날짜는 해당 문장 옆에서 표시하고 설명으로 연결한다", async ({ page }) => {
     const first = "금융당국이 부동산 PF 규제 완화를 2027년 6월까지 연장한다.";
     const second = "이번 연장은 사업장 정리·재구조화와 신규 자금 공급을 계속 지원하기 위한 조치다.";
