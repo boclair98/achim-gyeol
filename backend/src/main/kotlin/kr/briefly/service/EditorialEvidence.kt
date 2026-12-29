@@ -142,12 +142,12 @@ private fun parseAmount(text: String): BigDecimal? {
 
 private enum class AmountQualifier { APPROXIMATE, AT_MOST, AT_LEAST, LESS_THAN, MORE_THAN }
 private val precedingQualifier = Regex("""(?<![\p{L}\p{N}])(최대|최소|적어도|약|대략)[\p{Zs}\t]*$""")
-private val followingQualifier = Regex("""^[\p{Zs}\t]*(?:[을를][\p{Zs}\t]*)?(이상|이하|미만|초과|가량|안팎|정도|내외|넘게|넘으면|넘는|밑돌|웃돌)""")
-private fun qualifier(word: String?): AmountQualifier? = when (word) {
-    "최대", "이하" -> AmountQualifier.AT_MOST
+private val followingQualifier = Regex("""^[\p{Zs}\t]*(?:[을를][\p{Zs}\t]*)?(이상|이하|미만|초과|가량|안팎|정도|내외|넘게|넘으면|넘는|넘었|넘어섰|넘지[\p{Zs}\t]*않|밑돌|웃돌)""")
+private fun qualifier(word: String?): AmountQualifier? = when (word?.filterNot(Char::isWhitespace)) {
+    "최대", "이하", "넘지않" -> AmountQualifier.AT_MOST
     "최소", "적어도", "이상" -> AmountQualifier.AT_LEAST
     "미만", "밑돌" -> AmountQualifier.LESS_THAN
-    "초과", "넘게", "넘으면", "넘는", "웃돌" -> AmountQualifier.MORE_THAN
+    "초과", "넘게", "넘으면", "넘는", "넘었", "넘어섰", "웃돌" -> AmountQualifier.MORE_THAN
     "약", "대략", "가량", "안팎", "정도", "내외" -> AmountQualifier.APPROXIMATE
     else -> null
 }
@@ -245,29 +245,37 @@ internal class FigureEvidence(
     facts: List<CitedFact>,
     private val articles: List<CollectedArticle>,
 ) {
-    private val byFact = facts.map { figures(it.statement) to it.sourceIndexes }
     private val byArticle = articles.map { figures("${it.title}\n${it.description}") }
 
-    private fun unconfirmed(figure: Figure): Boolean {
-        // Avoid pooling citations for different claims with the same value and unit.
-        val matching = byFact.filter { (stated, _) -> figure in stated }
-        return matching.isEmpty() || matching.any { (_, indexes) ->
-            indexes.asSequence().filter { i -> figure in byArticle.getOrNull(i).orEmpty() }
-                .map { newsSourceFamily(articles[it].originalUrl) }
-                .distinct().take(2).count() < 2
+    private data class Check(val statement: String, val stated: Set<Figure>, val confirmed: Boolean)
+    private val checks = facts.map { fact ->
+        val stated = figures(fact.statement)
+        // Two reports for the date plus two for the amount may leave only one
+        // report supporting both. Apply the same rule as the visible citations.
+        val families = matchingIndexes(fact, stated).map { newsSourceFamily(articles[it].originalUrl) }.distinct()
+        Check(fact.statement, stated, families.size >= 2)
+    }
+
+    private fun unresolved(text: String): List<Figure> {
+        // A different sentence can legitimately share a date. Only fall back to
+        // all matching claims when the headline or other text is a paraphrase.
+        val relevant = checks.filter { it.statement == text.trim() }.ifEmpty { checks }
+        return figures(text).filter { figure ->
+            val matching = relevant.filter { figure in it.stated }
+            matching.isEmpty() || matching.any { !it.confirmed }
         }
     }
 
-    fun needsReview(text: String): Boolean = figures(text).any(::unconfirmed)
+    fun needsReview(text: String): Boolean = unresolved(text).isNotEmpty()
 
-    fun matchingIndexes(fact: CitedFact): List<Int> {
-        val stated = figures(fact.statement)
-        return fact.sourceIndexes.filter { i -> byArticle.getOrNull(i)?.containsAll(stated) == true }
-    }
+    fun matchingIndexes(fact: CitedFact) = matchingIndexes(fact, figures(fact.statement))
+
+    private fun matchingIndexes(fact: CitedFact, stated: Set<Figure>) =
+        fact.sourceIndexes.filter { i -> byArticle.getOrNull(i)?.containsAll(stated) == true }
 
     fun reviewDetails(passages: List<Pair<String, String>>): String? {
         val issues = passages.mapNotNull { (part, text) ->
-            val unresolved = figures(text).filter(::unconfirmed)
+            val unresolved = unresolved(text)
             if (unresolved.isEmpty()) return@mapNotNull null
             val labels = unresolved.map { it.label() }.distinct().joinToString(" · ")
             "$part($labels)"
@@ -280,7 +288,7 @@ internal class FigureEvidence(
         }
         val subjects = shown.joinToString(", ").ifEmpty { "본문의 여러 수치" }
         val rest = if (issues.size > shown.size) " 외 ${issues.size - shown.size}곳" else ""
-        return "$subjects$rest. 인용한 두 보도의 제목과 설명에서 값·단위·범위 표현까지 일치하는지 확인하지 못했어요."
+        return "$subjects$rest$FIGURE_DETAIL_SUFFIX"
     }
 }
 
@@ -312,6 +320,7 @@ internal fun hasUnconfirmedFigure(
 ): Boolean = passages.any(FigureEvidence(facts, articles)::needsReview)
 
 private const val CAUTION_LIMIT = 600
+internal const val FIGURE_DETAIL_SUFFIX = ". 인용한 두 보도의 제목과 설명에서 값·단위·범위 표현까지 일치하는지 확인하지 못했어요."
 internal const val FIGURE_CAUTION = "일부 수치는 두 출처에서 값·단위·범위 표현까지 일치하는지 확인하지 못했어요."
 private const val MORE_DETAILS = "자세한 내용은 원문에서 확인해 주세요."
 private val endOfSentence = Regex("""[.!?。！？](?=\s|$)""")

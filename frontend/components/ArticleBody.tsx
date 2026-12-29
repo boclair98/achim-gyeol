@@ -40,6 +40,7 @@ export function ArticleBody({ story, date, depth, evidenceLabel, checkRef }: {
   const short = !showFull && split;
   const condensed = !showFull && (split || explanation.length + background.length + impact.length + extra.length > 0 || note);
   const visible = short ? body.slice(0, 1) : body;
+  const references = visible.map(line => claims.findIndex(claim => claim.text === line));
   return <>
     {!!story.corrections?.length && <section className={styles.caution} data-reading-section="바로잡은 내용">
       <h2>바로잡은 내용</h2>
@@ -60,7 +61,7 @@ export function ArticleBody({ story, date, depth, evidenceLabel, checkRef }: {
     </figure>}
     {!!visible.length && <div className={styles.body} data-article-body>
       {visible.map((line, index) => {
-        const reference = claims.findIndex(claim => claim.text === line);
+        const reference = references[index];
         const direct = claims[reference];
         return <div key={line} className={styles.sentence}>
           <p>{line}</p>
@@ -69,7 +70,7 @@ export function ArticleBody({ story, date, depth, evidenceLabel, checkRef }: {
               <span>{source.name} <ArrowUpRight size={14} aria-hidden="true" /></span>
               <SourcePublication value={source.publishedAt} />
             </a>)}
-          </div> : direct && <button type="button" className={styles.reference}
+          </div> : direct && <button type="button" className={styles.reference} id={"reference-" + reference}
             aria-label={(index + 1) + "번째 문장 근거 " + direct.sources.length + "건 보기"}
             onClick={() => showReference(reference)}>
             <BookOpenCheck size={19} aria-hidden="true" />
@@ -99,7 +100,8 @@ export function ArticleBody({ story, date, depth, evidenceLabel, checkRef }: {
     <Passage heading="앞으로 확인할 점" lines={watch} sectionRef={caveat ? undefined : checkRef} />
     {!conflict && caveat}
     <PreviousCoverage story={story} date={date} />
-    <ClaimDetails story={story} claims={claims} label={evidenceLabel} supplemental={supplemental} />
+    <ClaimDetails story={story} claims={claims} label={evidenceLabel} supplemental={supplemental}
+      referenceIndexes={depth === "deep" ? [] : references} />
   </>;
 }
 

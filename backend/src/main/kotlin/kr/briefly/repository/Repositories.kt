@@ -78,7 +78,7 @@ interface NewsStoryRepository : JpaRepository<NewsStory, Long> {
           and e.briefingDate between :fromDate and :throughDate
           and (e.briefingDate < :cursorDate or (e.briefingDate = :cursorDate and s.id < :cursorId))
           and s.category in :categories
-          and (locate(lower(:q), lower(replace(s.title, ' ', ''))) > 0
+          and (locate(lower(:q), lower(cast(function('regexp_replace', s.title, :spaces, '', 'g') as string(300)))) > 0
                or locate(:caution, s.uncertainty) > 0
                or s.verificationStatus in (kr.briefly.domain.VerificationStatus.CONFLICTING,
                                            kr.briefly.domain.VerificationStatus.SINGLE_SOURCE))
@@ -86,6 +86,7 @@ interface NewsStoryRepository : JpaRepository<NewsStory, Long> {
     """)
     fun searchTitleCandidates(
         @Param("q") q: String,
+        @Param("spaces") spaces: String,
         @Param("caution") caution: String,
         @Param("fromDate") fromDate: LocalDate,
         @Param("throughDate") throughDate: LocalDate,
@@ -129,6 +130,9 @@ interface EditorialAuditLogRepository : JpaRepository<EditorialAuditLog, Long> {
 }
 
 interface StoryCorrectionRepository : JpaRepository<StoryCorrection, Long> {
+    @Query("select distinct c.storyId from StoryCorrection c where c.storyId in :ids")
+    fun correctedIds(@Param("ids") ids: Collection<Long>): Set<Long>
+
     fun findAllByStoryIdInOrderByCreatedAtDesc(storyIds: Collection<Long>): List<StoryCorrection>
     fun findTop100ByOrderByCreatedAtDesc(): List<StoryCorrection>
 }

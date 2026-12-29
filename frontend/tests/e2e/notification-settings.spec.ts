@@ -93,6 +93,28 @@ test("inactive saved endpoint cannot reactivate itself on page open", async ({ p
   expect(calls.filter(call => call === "POST subscriptions")).toHaveLength(1);
 });
 
+for (const otherDeviceActive of [false, true]) {
+  test("unsubscribe preserves reading edits and checks account consent, other device active = " + otherDeviceActive, async ({ page }) => {
+    await mockDevice(page, "granted", true);
+    const calls = await pushRoutes(page, true);
+    let saved: Record<string, unknown> | undefined;
+    await page.route("**/api/reader/preferences", route => {
+      const consent = !calls.includes("DELETE subscriptions") || otherDeviceActive;
+      if (route.request().method() === "PUT") saved = route.request().postDataJSON();
+      return route.fulfill({ json: { categories: "경제,금융", digestSize: "standard", consent } });
+    });
+    await page.goto("/preferences/");
+    await expect(page.locator(".choice-grid button[aria-pressed=true]")).toHaveCount(2);
+    await page.getByRole("button", { name: /깊게/ }).click();
+    await page.getByRole("button", { name: "알림 해지" }).click();
+    await expect(page.locator("#notifications")).toContainText("해지했어요");
+    await page.getByRole("button", { name: "설정 저장", exact: true }).click();
+    await expect(page.getByRole("status")).toContainText("저장했습니다");
+    expect(saved).toMatchObject({ categories: ["경제", "금융"], digestSize: "deep", consent: otherDeviceActive });
+    expect(calls).not.toContain("POST subscriptions");
+  });
+}
+
 test("a failed device lookup is not reported as inactive and can be retried", async ({ page }) => {
   await mockDevice(page, "granted", true);
   await pushRoutes(page, true);

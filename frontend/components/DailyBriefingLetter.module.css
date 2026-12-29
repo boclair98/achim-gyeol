@@ -18,6 +18,24 @@ p.coverage { margin: 12px 0; }
   min-width: 0;
 }
 .filters { padding: 12px 0; border-bottom: 1px solid var(--rule); }
+.layout {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 4px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--action);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.layout:is(:hover, [aria-pressed="true"]) { border-color: var(--accent); }
+.layout[aria-pressed="true"] { background: var(--soft); font-weight: 700; }
 .filters > label { margin-left: auto; }
 .filters > label select { border-color: transparent; background: var(--wash); }
 .search {
@@ -88,16 +106,24 @@ p.coverage { margin: 12px 0; }
 .interest button[aria-pressed="true"] { background: var(--action); color: #fff; font-weight: 700; }
 .retry { font-size: 14px; text-decoration: underline; text-underline-offset: 4px; }
 @media (min-width: 880px) {
-  .filters:has(.categories) { display: grid; grid-template-columns: minmax(clamp(200px, 10em, 330px), .7fr) minmax(0, 2fr) auto; }
-  .filters:has(.categories) > label { grid-column: 3; grid-row: 1; }
-  .categories { grid-column: 2; grid-row: 1; }
+  .filters:has(.categories) { display: grid; grid-template-columns: minmax(155px, 1fr) auto minmax(0, 2fr) auto; }
+  .filters:has(.categories) > label { grid-column: 4; grid-row: 1; }
+  .categories { grid-column: 3; grid-row: 1; }
 }
 @media (max-width: 740px) {
   .filters { gap: 6px; padding-block: 10px; }
-  .filters:has(.categories) .search { flex: 1 1 11em; }
-  .filters:not(:has(.categories)) .search { width: 100%; }
+  .filters:has(.categories) .search { flex: 1 1 124px; }
+  .filters:not(:has(.categories)) .search { flex: 1 1 calc(100% - 6.5rem); }
+  .layout { padding-inline: 8px; }
+  .filters:has(.categories) .search:has(button) { padding-left: 0; }
+  .filters:has(.categories) .search:has(button) > svg { display: none; }
+  .filters:has(.categories) .search:has(button) input { padding-inline: 8px 0; }
   .categories { gap: 0 4px; }
   .categories button { padding-inline: 5px; }
   .dateForm { gap: 8px; }
   .dateForm input { flex: 1; }
+}
+@media (max-width: 440px) {
+  .filters:has(.categories) .search:has(button) + .layout { min-width: 44px; padding-inline: 4px; }
+  .filters:has(.categories) .search:has(button) + .layout svg { display: none; }
 }

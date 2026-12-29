@@ -203,6 +203,82 @@ class ArchiveLookupTest @Autowired constructor(
 
     @Test
     @Transactional
+    fun `공백 종류와 관계없이 제목을 찾고 날짜와 분야 필터를 함께 적용한다`() {
+        val date = LocalDate.of(2025, 6, 16)
+        val issue = addEdition(date, empty = true)
+        val title = "AI\u00a0산업\u3000지원\t방안"
+        issue.addStory(sample(title, 1))
+        issue.addStory(sample(title, 2).apply { category = Category.ECONOMY })
+        addEdition(date.minusDays(1)).addStory(sample(title, 2))
+        em.flush()
+        em.clear()
+
+        mvc.perform(get("/api/briefings/search").param("q", "ai산업 지원 방안")
+            .param("date", date.toString()).param("category", "국제"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.items.length()").value(1))
+            .andExpect(jsonPath("$.items[0].title").value(title))
+            .andExpect(jsonPath("$.nextCursor").doesNotExist())
+    }
+
+    @Test
+    @Transactional
+    fun `정정으로 대상이 달라진 문장의 근거를 제거하고 그대로인 문장만 유지한다`() {
+        val date = LocalDate.of(2025, 6, 17)
+        val issue = addEdition(date)
+        val previous = "신청할 수 있다."
+        val same = "접수는 금요일에 끝난다."
+        val story = issue.stories.single().apply {
+            summary = "일부 가구만 신청할 수 있다. $same"
+            verificationStatus = VerificationStatus.DEVELOPING
+            addSource(NewsSource("첫 매체", "https://a.example/story", OffsetDateTime.now()))
+            addSource(NewsSource("둘째 매체", "https://b.example/story", OffsetDateTime.now()))
+            addClaim(NewsClaim(previous, "0", 1))
+            addClaim(NewsClaim(same, "0,1", 2))
+        }
+        em.flush()
+        em.persist(StoryCorrection(story.id!!, "$previous $same", story.summary, "대상 정정", "TEST"))
+        em.flush()
+        em.clear()
+
+        mvc.perform(get("/api/briefings/$date"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.stories[0].claims.length()").value(1))
+            .andExpect(jsonPath("$.stories[0].claims[0].statement").value(same))
+            .andExpect(jsonPath("$.stories[0].claims[0].sources.length()").value(2))
+            .andExpect(jsonPath("$.stories[0].uncertainty").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(previous))))
+    }
+
+    @Test
+    @Transactional
+    fun `정정으로 삭제한 문장이 구판의 대체 제목과 검색 결과로 되살아나지 않는다`() {
+        val date = LocalDate.of(2025, 6, 18)
+        val issue = addEdition(date)
+        val previous = "축제 개최를 확정했다."
+        val current = "축제 개최 여부를 검토하고 있다."
+        val story = issue.stories.single().apply {
+            title = "축제 3건"
+            summary = current
+            uncertainty = FIGURE_CAUTION
+            verificationStatus = VerificationStatus.DEVELOPING
+            addSource(NewsSource("첫 매체", "https://a.example/story", OffsetDateTime.now()))
+            addSource(NewsSource("둘째 매체", "https://b.example/story", OffsetDateTime.now()))
+            addClaim(NewsClaim(previous, "0,1", 1))
+            addClaim(NewsClaim(current, "0,1", 2))
+        }
+        em.flush()
+        em.persist(StoryCorrection(story.id!!, previous, current, "확정 여부 정정", "TEST"))
+        em.flush()
+        em.clear()
+
+        mvc.perform(get("/api/briefings/$date")).andExpect(jsonPath("$.stories[0].title").value(current))
+        mvc.perform(get("/api/briefings")).andExpect(jsonPath("$[0].headlines[0]").value(current))
+        mvc.perform(get("/api/briefings/search").param("q", previous)).andExpect(jsonPath("$.items.length()").value(0))
+        mvc.perform(get("/api/briefings/search").param("q", current)).andExpect(jsonPath("$.items[0].title").value(current))
+    }
+
+    @Test
+    @Transactional
     fun `구판의 대체 제목을 통째로 찾아도 숨긴 수치와 다른 후보는 결과와 다음 쪽에 끼지 않는다`() {
         val date = LocalDate.of(2026, 12, 25)
         val issue = addEdition(date, empty = true)
@@ -362,6 +438,31 @@ class ArchiveLookupTest @Autowired constructor(
                     .setParameter("dates", listOf(date, date.plusDays(1))).executeUpdate()
             }
         }
+    }
+
+    @Test
+    @Transactional
+    fun `두 기사와 동시에 겹치는 원고가 있으면 어느 쪽 공유 주소도 재사용하지 않는다`() {
+        val issue = addEdition(LocalDate.of(2025, 6, 19), empty = true)
+        fun item(title: String, vararg codes: String) = sample(title, 1).apply {
+            for (code in codes) {
+                addSource(NewsSource("매체 $code", "https://$code.example/report", OffsetDateTime.now()))
+            }
+        }
+        issue.addStory(item("기사 하나", "a", "b"))
+        issue.addStory(item("기사 둘", "c", "d"))
+        issue.addStory(item("독립 기사", "e", "f"))
+        em.flush()
+        val old = issue.stories.map { requireNotNull(it.id) }
+        issue.replaceStories(listOf(
+            item("통합 기사", "a", "b", "c", "d"),
+            item("별도 기사", "a", "b"),
+            item("독립 후속 기사", "e", "f"),
+        ), EditorialState.AUTO_APPROVED)
+        em.flush()
+
+        assertThat(issue.stories.take(2).map { it.id }).doesNotContainAnyElementsOf(old)
+        assertThat(issue.stories.last().id).isEqualTo(old.last())
     }
 
     @Test

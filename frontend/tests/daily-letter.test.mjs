@@ -14,6 +14,20 @@ test('live editions keep every story, complete prose, optional images and missin
 test('malformed editions fail rather than turning into demo news', () => {
   for (const value of [null, {}, { ...edition, stories: null }, { ...edition, stories: [story, story] }, { ...edition, stories: [{ ...story, sources: [{}] }] }]) assert.throws(() => parseLiveBriefing(value));
 });
+test('malformed evidence and correction fields cannot reach the reader or overwrite a usable cache', () => {
+  for (const fields of [
+    { claims: [{ statement: story.summary, sources: [null] }] },
+    { claims: [{ statement: {}, sources: story.sources }] },
+    { corrections: [null] },
+    { corrections: [{ correctedAt: '2026-11-04', reason: '정정', changes: [42] }] },
+    { oneLineSummary: { text: '잘못된 자료' } },
+  ]) {
+    const broken = { ...edition, stories: [{ ...story, ...fields }] };
+    assert.throws(() => parseLiveBriefing(broken));
+    assert.equal(cachedLiveBriefing(JSON.stringify(broken)), null);
+  }
+  assert.throws(() => parseLiveBriefing({ ...edition, productionReady: 'false' }));
+});
 test('cached fallback requires a genuine dated production edition', () => {
   assert.deepEqual(cachedLiveBriefing(JSON.stringify(edition)), edition);
   for (const value of ['bad', null, JSON.stringify({ ...edition, productionReady: false }), JSON.stringify({ ...edition, briefingDate: '2026-02-30' }), JSON.stringify({ ...edition, stories: [] })]) assert.equal(cachedLiveBriefing(value), null);

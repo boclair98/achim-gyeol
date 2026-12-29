@@ -16,6 +16,71 @@ const edition = {
 };
 const sixth = { id: 4559, briefingDate: edition.briefingDate, title: "이 대통령, 대미 현안 회의서 한미 정상회담 후속 대응 논의", category: "국제" };
 
+test("saved search focuses the first visible addition, then the remaining saved result after removal", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("achim-gyeol-saved-editions", JSON.stringify(["2026-12-25", "2026-12-23"])));
+  await page.route("**/api/briefings**", route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/briefings") return route.fulfill({ json: [edition] });
+    return route.fulfill({ json: url.searchParams.has("cursor") ? { items: [
+      { ...sixth, id: 4510, briefingDate: "2026-12-24" },
+      { ...sixth, id: 4442, briefingDate: "2026-12-23" },
+    ] } : { items: [sixth], nextCursor: "older" } });
+  });
+  await page.goto("/archive/");
+  await expect(page.locator("[data-edition]")).toHaveCount(1);
+  await page.getByRole("button", { name: "저장함" }).click();
+  await page.getByRole("combobox", { name: "분야" }).selectOption("국제");
+  await page.getByRole("button", { name: "검색 결과 더 보기" }).press("Enter");
+  await expect(page.locator("#archive-row-4442")).toBeFocused();
+  await expect(page.locator("#archive-row-4510")).toHaveCount(0);
+  await page.getByRole("button", { name: "12월 23일 저장 해제" }).press("Enter");
+  await expect(page.locator("#archive-row-4559")).toBeFocused();
+  await page.getByRole("button", { name: "12월 25일 저장 해제" }).press("Enter");
+  await expect(page.getByRole("button", { name: "전체 보기" })).toBeFocused();
+});
+
+test("activating more as soon as it appears keeps focus on the first new search result", async ({ page }) => {
+  await page.route("**/api/briefings**", route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/briefings") return route.fulfill({ json: [edition] });
+    return route.fulfill({ json: url.searchParams.has("cursor")
+      ? { items: [{ ...sixth, id: 4442, briefingDate: "2026-12-23" }] }
+      : { items: [sixth], nextCursor: "older" } });
+  });
+  await page.goto("/archive/");
+  await expect(page.locator("[data-edition]")).toHaveCount(1);
+  // Activate at the earliest possible moment, before the browser's next paint.
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const more = document.querySelector<HTMLButtonElement>("#archive-results > button");
+      if (more?.textContent !== "검색 결과 더 보기") return;
+      observer.disconnect();
+      more.focus();
+      more.click();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
+  await page.getByRole("combobox", { name: "분야" }).selectOption("국제");
+  await expect(page.locator("#archive-row-4442")).toBeFocused();
+});
+
+test("a narrow archive keeps the date label and wraps unbroken titles in both rows and previews", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const headline = "LongCompanyName".repeat(8);
+  await page.route("**/api/briefings", route => route.fulfill({ json: [
+    { ...edition, headlines: [headline, headline], headlineIds: [4554, 4555] },
+  ] }));
+  await page.goto("/archive/");
+  await page.getByRole("button", { name: "제목 1건 더 보기" }).click();
+  await expect.soft(page.getByText("발행일", { exact: true })).toBeVisible();
+  for (const id of [4554, 4555]) {
+    const link = page.locator("#archive-story-" + id);
+    await expect(link).toHaveText(headline);
+    expect(await link.evaluate(node => node.getBoundingClientRect().right)).toBeLessThanOrEqual(360);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+});
+
 test("December 25 summit search bypasses the five previews and restores the exact result", async ({ page }) => {
   await page.route("**/api/**", route => {
     const url = new URL(route.request().url());

@@ -23,6 +23,47 @@ class EditorialEvidenceTest {
     private val published = OffsetDateTime.parse("2026-11-05T18:20:00+09:00")
 
     @Test
+    fun `날짜와 금액이 따로 두 번씩 보여도 두 보도가 한 문장의 조건을 모두 담아야 한다`() {
+        val claim = CitedFact("28일 환율은 1,340원이었다.", listOf(0, 1, 2))
+        val reports = listOf(
+            article("https://a.example/a", "28일 환율은 1,340원"),
+            article("https://b.example/b", "28일 외환시장 소식"),
+            article("https://c.example/c", "환율 1,340원"),
+        )
+        val split = FigureEvidence(listOf(claim), reports)
+        assertThat(split.matchingIndexes(claim)).containsExactly(0)
+        assertThat(split.needsReview(claim.statement)).isTrue()
+        assertThat(split.reviewDetails(listOf("첫 문장" to claim.statement))).contains("28일", "1340원")
+
+        val whole = FigureEvidence(listOf(claim), reports.take(2) + reports.last().copy(description = "28일 종가다."))
+        assertThat(whole.matchingIndexes(claim)).containsExactly(0, 2)
+        assertThat(whole.needsReview(claim.statement)).isFalse()
+
+        val date = CitedFact("28일 외환시장이 열렸다.", listOf(0, 1))
+        val price = CitedFact("환율은 1,340원이었다.", listOf(0, 2))
+        val separate = FigureEvidence(listOf(date, price), reports)
+        assertThat(separate.needsReview(date.statement)).isFalse()
+        assertThat(separate.needsReview(price.statement)).isFalse()
+        val mixed = FigureEvidence(listOf(date, claim), reports)
+        assertThat(mixed.needsReview(date.statement)).isFalse()
+        assertThat(mixed.needsReview(claim.statement)).isTrue()
+    }
+
+    @Test
+    fun `환율이 기준값을 넘은 경우와 정확히 그 값인 경우를 구분한다`() {
+        val claim = CitedFact("환율이 1,340원을 넘었다.", listOf(0, 1))
+        fun matched(report: String) = FigureEvidence(listOf(claim), listOf(
+            article("https://a.example/a", claim.statement),
+            article("https://b.example/b", report),
+        )).matchingIndexes(claim)
+
+        assertThat(matched("환율은 1,340원이었다.")).containsExactly(0)
+        assertThat(matched("환율은 1,340원을 넘지 않았다.")).containsExactly(0)
+        assertThat(matched("환율 1,340원 초과")).containsExactly(0, 1)
+        assertThat(matched("환율이 1,340원을 넘어섰다.")).containsExactly(0, 1)
+    }
+
+    @Test
     fun `여섯 곳을 고를 때 기관 자료와 새로운 조건을 설명한 후순위 보도를 함께 포함한다`() {
         val title = "광역버스 환급 지원 확대"
         val official = article("https://mois.go.kr/notice", title, "")

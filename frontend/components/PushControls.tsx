@@ -14,9 +14,9 @@ import styles from "./PreferenceCenter.module.css";
 export { useNotificationStatus } from "@/lib/notification-status";
 
 type Action = "subscribe" | "stop" | "test";
-type Props = { disabled: boolean; onBusy: (busy: boolean) => void; onRegistered: () => void };
+type Props = { disabled: boolean; onBusy: (busy: boolean) => void; onSubscriptionChange: (subscribed: boolean) => void };
 
-export function PushControls({ disabled, onBusy, onRegistered }: Props) {
+export function PushControls({ disabled, onBusy, onSubscriptionChange }: Props) {
   const { status, issue, registered } = useNotificationDevice();
   const [working, setWorking] = useState<Action>();
   const [refreshing, setRefreshing] = useState(false);
@@ -43,7 +43,7 @@ export function PushControls({ disabled, onBusy, onRegistered }: Props) {
       if (action === "subscribe") {
         const endpoint = await register(issue === "renew" && !!registered);
         result = "active";
-        onRegistered();
+        onSubscriptionChange(true);
         try {
           rememberEndpoint(endpoint);
           setFeedback("등록을 마쳤어요. 테스트를 눌러 이 기기에서 알림이 오는지 확인해 보세요.");
@@ -61,6 +61,7 @@ export function PushControls({ disabled, onBusy, onRegistered }: Props) {
         if (!endpoint) throw new Error("기기의 연결 정보를 확인하지 못했어요. 새로고침 후 다시 시도해 주세요.");
         await pushRequest("subscriptions", "DELETE", { endpoint });
         result = "inactive";
+        onSubscriptionChange(false);
         try {
           rememberEndpoint(null);
           if (subscription && !(await subscription.unsubscribe())) throw new Error();

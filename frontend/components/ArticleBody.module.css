@@ -2,8 +2,8 @@
   margin-block: 24px;
   color: var(--prose, var(--ink));
   font-size: var(--read-size, var(--letter-prose, 18px));
-  letter-spacing: -.01em;
-  line-height: 1.75;
+  letter-spacing: 0;
+  line-height: var(--reader-leading, 1.68);
   overflow-wrap: anywhere;
   text-wrap: pretty;
 }
@@ -12,8 +12,6 @@
   color: var(--title);
   font-size: 1.1em;
   font-weight: 600;
-  letter-spacing: -.025em;
-  line-height: 1.68;
 }
 .sentence + .sentence, .passage p + p { margin-top: 1em; }
 .passage { margin-block: 32px; }
@@ -31,7 +29,7 @@ section.passage h2, aside.caution h2 {
   color: #674308;
   font-size: max(16px, var(--read-size, var(--letter-prose, 17px)));
 }
-aside.caution h2 { font-size: 1.04em; color: inherit; margin-bottom: 4px; }
+aside.caution h2 { font-size: 1.04em; letter-spacing: 0; color: inherit; margin-bottom: 4px; }
 .caution p + p { margin-top: .65em; }
 figure.photo { margin: 18px 0 24px; }
 /* The feed has no dimensions. Reserve the space while the remote photo
@@ -78,7 +76,13 @@ figure.photo { margin: 18px 0 24px; }
   background: none;
   color: var(--accent);
 }
-.reference { flex: none; margin-top: -5px; }
+.reference { flex: none; margin-top: -5px; border-radius: 6px; }
+.reference:is(:hover, :focus) { background: var(--wash); }
+.sentence:has(.reference:focus) p {
+  text-decoration: underline;
+  text-underline-offset: .27em;
+  text-decoration-color: #75b7a1;
+}
 .expand { padding: 6px 14px; background: var(--wash); border-radius: 6px; }
 .reference:hover, .expand:hover { color: var(--action); text-decoration: underline; }
 .caution > div + div { margin-top: 12px; }

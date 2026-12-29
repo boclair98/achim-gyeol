@@ -31,6 +31,21 @@ async function mockEdition(page: Page, data = edition()) {
   await page.route(`**/api/briefings/${date}`, route => route.fulfill({ json: data }));
 }
 
+test("a malformed correction falls back to the same dated article and keeps its saved copy", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const data = edition(2);
+  await page.addInitScript(saved => localStorage.setItem("achim-gyeol-last-received-edition", JSON.stringify(saved)), data);
+  await page.route("**/api/briefings/" + date, route => route.fulfill({ json: {
+    ...data, stories: [{ ...data.stories[1], corrections: [null] }],
+  } }));
+  await page.goto(recipient + "&story=701");
+  await expect(page.getByRole("status").filter({ hasText: "이 기기에 저장된" })).toBeVisible();
+  await expect(page.locator("#news-701")).toContainText(data.stories[1].title);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("achim-gyeol-last-received-edition")!))).toEqual(data);
+  expect(errors).toEqual([]);
+});
+
 test("received news shares the homepage type and green-neutral brand system", async ({ page }) => {
   await mockEdition(page, edition(2));
   await page.goto(recipient);

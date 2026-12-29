@@ -9,13 +9,14 @@ self.addEventListener("activate", (event) => event.waitUntil(caches.keys().then(
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
-  const isApi = url.origin === self.location.origin && url.pathname.startsWith("/api/");
   if (url.origin !== self.location.origin) return;
+  const isApi = url.pathname.startsWith("/api/");
   const isPublicBriefingApi = /^\/api\/briefings(?:\/(?:today|\d{4}-\d{2}-\d{2}))?$/.test(url.pathname) && !url.search;
 
-  // Preferences, device sessions and operator endpoints must never enter a
-  // shared Cache Storage entry. Cache keys do not vary by authorization header.
-  if (isApi && !isPublicBriefingApi) {
+  // Cache keys do not vary by identity. Bypass both reads and writes so
+  // a stale public /today cannot hide the reader's own saved edition.
+  if (isApi && (!isPublicBriefingApi || ["X-Achim-Device", "X-Coders-User", "Authorization"]
+    .some(name => event.request.headers.has(name)))) {
     event.respondWith(fetch(event.request));
     return;
   }
@@ -23,8 +24,8 @@ self.addEventListener("fetch", (event) => {
   // Only public, non-personalized data belongs in the shared cache. The
   // reader has its own last-edition fallback for personalized responses.
   const network = fetch(event.request);
-  const cacheable = isApi ? !event.request.headers.has("X-Achim-Device") :
-    !url.search && (event.request.mode === "navigate" || ["style", "script", "font", "image"].includes(event.request.destination));
+  const navigation = event.request.mode === "navigate";
+  const cacheable = isApi || (!url.search && (navigation || ["style", "script", "font", "image"].includes(event.request.destination)));
   if (cacheable) {
     event.waitUntil(network.then(async response => {
       if (!response.ok || response.status === 206 || response.headers.get("Vary") === "*") return;
@@ -33,8 +34,8 @@ self.addEventListener("fetch", (event) => {
       await (await caches.open(CACHE)).put(event.request, copy);
     }).catch(() => undefined));
   }
-  event.respondWith(network.catch(async () => {
-    const cached = await caches.match(event.request);
+  async function recover(unavailable) {
+    const cached = await caches.match(event.request, { cacheName: CACHE });
     // An offline briefing is readable, but is not a fresh publication check.
     if (cached && isApi && isPublicBriefingApi) {
       const headers = new Headers(cached.headers);
@@ -42,12 +43,22 @@ self.addEventListener("fetch", (event) => {
       return new Response(cached.body, { status: cached.status, headers });
     }
     if (cached) return cached;
-    if (event.request.mode === "navigate") {
-      const page = SHELL.find(path => path.endsWith("/") && new URL(path, self.registration.scope).pathname === url.pathname);
-      return (await caches.match(page || "./")) || Response.error();
+    if (navigation) {
+      // Offline, the server cannot redirect old /briefing or /index.html
+      // links. Keep the original date and story in the browser address.
+      const pathname = url.pathname.replace(/\/index\.html$/, "/").replace(/\/?$/, "/");
+      const page = SHELL.find(path => path.endsWith("/") && new URL(path, self.registration.scope).pathname === pathname);
+      if (page || !unavailable) {
+        const shell = await caches.match(page || "./", { cacheName: CACHE });
+        if (shell) return shell;
+      }
     }
-    return Response.error();
-  }));
+    return unavailable || Response.error();
+  }
+  event.respondWith(network.then(
+    response => !isApi && (navigation || cacheable) && response.status >= 500 ? recover(response) : response,
+    () => recover(),
+  ));
 });
 self.addEventListener("push", (event) => {
   const data = event.data?.json() ?? { title: "아침결", body: "발행한 뉴스와 근거를 확인하세요." };

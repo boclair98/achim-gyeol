@@ -17,11 +17,12 @@ internal fun BriefingEdition.replaceStories(incoming: List<NewsStory>, state: Ed
             val common = reports.intersect(priorReports)
             common.size >= 2 || (common.size == 1 &&
                 normalizedEditorialText(prior.title) == normalizedEditorialText(candidate.title))
-        }.keys.singleOrNull()
+        }.keys
     }
-    val used = matches.values.filterNotNull().groupingBy { it }.eachCount()
+    // Even an ambiguous combined draft competes for each of its old article URLs.
+    val used = matches.values.flatten().groupingBy { it }.eachCount()
     val result = incoming.mapIndexed { index, draft ->
-        val existing = matches[draft]?.takeIf { used[it] == 1 }
+        val existing = matches.getValue(draft).singleOrNull()?.takeIf { used[it] == 1 }
         val story = existing?.apply { refreshFrom(draft) } ?: draft
         story.displayOrder = index + 1
         story.editorialState = state

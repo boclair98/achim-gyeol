@@ -1,12 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { explainHeadline } from "../lib/reading-guide.ts";
-import { articleEvidence, composeFullArticle } from "../lib/received-reading.ts";
+import { articleEvidence, composeFullArticle, frontPageDetail } from "../lib/received-reading.ts";
 
 const base = {
   title: "시내버스 환승 제도 변경", category: "생활", verificationStatus: "VERIFIED",
   oneLineSummary: "환승 조건이 달라졌다.", sources: [],
 };
+test("홈의 보충 문장은 원문 두 곳이 뒷받침한 본문에서 고르고 수치 경고와 예외를 존중한다", () => {
+  const statement = "환승 시간은 30분이다.";
+  const sources = [{ publisher: "가", url: "https://a.example/1" }, { publisher: "나", url: "https://b.example/1" }];
+  const story = { ...base, summary: "환승 제도가 바뀐다. " + statement, claims: [{ statement, sources }] };
+  assert.equal(frontPageDetail(story), statement);
+  for (const patch of [
+    { verificationStatus: "DEVELOPING" }, { corrections: [{ reason: "시각 정정" }] },
+    { summary: story.summary + " 다만 공휴일에는 적용하지 않는다." },
+    { summary: "환승 제도가 바뀐다." },
+    { claims: [{ statement, sources: [sources[0], { ...sources[0], url: "https://a.example/2" }] }] },
+    { uncertainty: "두 매체의 기사 제목과 요약만으로는 ‘30분’의 값과 조건을 모두 확인하지 못했습니다." },
+  ]) assert.equal(frontPageDetail({ ...story, ...patch }), undefined, JSON.stringify(patch));
+});
 test("긴 기사에서 원고 순서, 조건, 숫자, 마지막 문장과 맥락을 보존한다", () => {
   const lines = [
     "시는 시내버스 환승 제도를 바꿨다.", "평일 환승 시간은 30분이다.", "주말 환승 시간은 45분이다.",

@@ -5,10 +5,11 @@ import nextTs from "eslint-config-next/typescript";
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
-  // Default ignores of eslint-config-next plus our static export dir.
+  // Static exports and browser artifacts can both contain bundled vendor code.
   globalIgnores([
     ".next/**",
     "out/**",
+    "test-results/**",
     "build/**",
     "next-env.d.ts",
   ]),

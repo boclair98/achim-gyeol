@@ -3,13 +3,14 @@
 import Link from "next/link";
 import Image from "next/image";
 import { useEffect, useState, type CSSProperties } from "react";
-import { ArrowRight, ChevronRight } from "lucide-react";
+import { ArrowRight, ChevronRight, Clock3 } from "lucide-react";
 import { SiteFooter, SiteHeader, NotificationLink } from "@/components/SiteChrome";
 import { ReportIssue } from "@/components/ReportIssue";
 import type { Briefing, Story } from "@/lib/briefing";
 import { confirmationLabel, editionSourceCount, newsPhotoUrl, validEditionDate } from "@/lib/daily-letter";
-import { coreStories, coverageDate, formatIssueDate, issueNotice, nextAlertLabel, storyHref } from "@/lib/edition";
+import { coreStories, coverageDate, editionReadingTime, formatIssueDate, issueNotice, nextAlertLabel, storyHref } from "@/lib/edition";
 import { useReceivedEdition } from "@/lib/use-received-edition";
+import { frontPageDetail } from "@/lib/received-reading";
 
 const base = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
@@ -44,6 +45,7 @@ export function BriefingApp() {
   const unavailable = result.state === "error" || result.state === "invalid";
   const coverage = date && (edition?.coverageDate && validEditionDate(edition.coverageDate) ? edition.coverageDate : coverageDate(date));
   const notice = date && now ? issueNotice(date, now) : "";
+  const duration = edition && editionReadingTime(edition.readMinutes);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -61,14 +63,20 @@ export function BriefingApp() {
           <p className="issue-coverage">{date && coverage && <time dateTime={coverage}>
             {coverage.slice(0, 4) === date.slice(0, 4) ? formatIssueDate(coverage).slice(6, -4) : formatIssueDate(coverage).slice(0, -4)} 보도 기준
           </time>}</p>
-          <p className="issue-slot">다음 정기 알림 <strong>{now ? nextAlertLabel(now) : "평일 오전 7시 30분"}</strong> <span>한국 시간</span></p>
         </div>
       </div>
       <section className="front-edition" id="archive" aria-labelledby="edition-heading" tabIndex={-1} aria-busy={loading}>
         <div className="edition-rule">
           <h2 id="edition-heading">주요 뉴스</h2>
-          {loading ? <span aria-hidden="true">&nbsp;</span> : edition && date && <span>{result.state === "cached" ? "이 기기에 저장된 발행본" : notice}</span>}
+          {edition && date && edition.stories.length > 0 && <Link className="all-news-link" prefetch={false} href={"/briefing/?date=" + date}>
+            전체 뉴스 읽기 <span>{edition.stories.length}건</span>
+            {duration && <span className="issue-duration"><Clock3 size={15} aria-hidden="true" />{duration}</span>}
+            <ArrowRight size={18} aria-hidden="true"/>
+          </Link>}
         </div>
+        {edition && date && (result.state === "cached" || notice) && <p className="issue-notice">
+          {result.state === "cached" ? "이 기기에 저장된 발행본" : notice}
+        </p>}
         {result.state === "cached" && <p className="edition-retry" role="status">최신 발행 여부를 확인하지 못했어요. <button onClick={retry}>다시 확인</button></p>}
         {loading ? <div className="issue-placeholder" role="status">기사를 불러오고 있어요.</div>
           : edition && date && edition.stories.length > 0
@@ -83,7 +91,8 @@ export function BriefingApp() {
       <section id="how-it-works" className="morning-reminder">
         <div>
           <h2>평일 아침 7시 30분에 받아보세요</h2>
-          <p>알림을 누르면 그날 발행한 뉴스가 열립니다. 주말에는 알림을 보내지 않아요.</p>
+          <p className="issue-slot">다음 정기 알림 <strong>{now ? nextAlertLabel(now) : "평일 오전 7시 30분"}</strong> <span>한국 시간</span></p>
+          <p>알림을 누르면 그날 뉴스가 열립니다. 주말에는 쉬어요.</p>
         </div>
         <NotificationLink className="morning-cta" />
       </section>
@@ -115,17 +124,12 @@ export function BriefingApp() {
 
 function NewsFront({ briefing, date }: { briefing: Briefing; date: string }) {
   const stories = coreStories(briefing);
-  return <>
-    {!stories.length ? <p className="edition-retry">추가 확인이 필요한 뉴스는 전체 목록에서 확인할 수 있어요.</p> :
-      <ol className="issue-leads" data-count={stories.length}>
-        {stories.map((story, index) => <li key={story.id}>
-          <FrontStory story={story} date={date} index={index} />
-        </li>)}
-      </ol>}
-    <Link className="all-news-link" prefetch={false} href={"/briefing/?date=" + date}>
-      전체 뉴스 읽기 <span>{briefing.stories.length}건</span><ArrowRight size={19} aria-hidden="true"/>
-    </Link>
-  </>;
+  if (!stories.length) return <p className="edition-retry">추가 확인이 필요한 뉴스는 전체 목록에서 확인할 수 있어요.</p>;
+  return <ol className="issue-leads" data-count={stories.length}>
+    {stories.map((story, index) => <li key={story.id}>
+      <FrontStory story={story} date={date} index={index} />
+    </li>)}
+  </ol>;
 }
 
 function FrontStory({ story, date, index }: { story: Story; date: string; index: number }) {
@@ -133,9 +137,7 @@ function FrontStory({ story, date, index }: { story: Story; date: string; index:
   const photo = failed ? null : newsPhotoUrl(story.imageUrl);
   const count = editionSourceCount(story);
   const status = confirmationLabel(story);
-  const caution = story.uncertainty?.trim();
-  const focus = !status && caution && caution.length <= 130 ? caution
-    : !status && story.summary !== story.title ? story.summary : "";
+  const detail = frontPageDetail(story);
   const publisher = story.imagePublisher?.trim();
   return <article>
     <Link href={storyHref(date, story.id)} prefetch={false} className="front-story">
@@ -145,11 +147,11 @@ function FrontStory({ story, date, index }: { story: Story; date: string; index:
           {status && <span className="front-caution">{status}</span>}
         </div>
         <h3>{story.title}</h3>
-        {!index && focus && <p className="front-summary">{focus === caution && <strong>확인할 점 </strong>}{focus}</p>}
-        <p className="front-credit">
-          {photo && publisher ? <>사진 {publisher}{count > 0 && <span>출처 {count}곳</span>}</>
-            : <>{story.sources[0]?.publisher}{count > 1 && " 외 " + (count - 1) + "곳"}</>}
-        </p>
+        {detail && <p className="front-summary">{detail}</p>}
+        {(count > 0 || (photo && publisher)) && <p className="front-credit">
+          {count > 0 && <span>출처 {count}곳</span>}
+          {photo && publisher && <span>사진 {publisher}</span>}
+        </p>}
       </div>
       {photo && <figure>
         <Image unoptimized src={photo} alt="" width={420} height={252}

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Bell, CalendarDays, Mail, RefreshCw, Share2, ThumbsDown, ThumbsUp } from "lucide-react";
 import type { Briefing, Story, StoryInterest } from "@/lib/briefing";
-import { confirmationLabel, defaultEditionView, filterEditionStories, fragmentStoryId, koreaToday, readingOrder, readingSettings, safeNewsUrl, validEditionDate, type EditionView } from "@/lib/daily-letter";
+import { confirmationLabel, defaultEditionView, editionPageSize, filterEditionStories, fragmentStoryId, koreaToday, readingOrder, readingSettings, safeNewsUrl, validEditionDate, type EditionView } from "@/lib/daily-letter";
 import { ArticleBody } from "./ArticleBody";
 import { readReceivedStorage, receivedApiBase, receivedDeviceHeaders, useReceivedEdition, writeReceivedStorage, type ReceivedEditionResult } from "@/lib/use-received-edition";
 import { restoreRow } from "@/lib/restore-row";
@@ -136,6 +136,8 @@ function ReceivedEdition({ briefing, fragment, report, showLatest, mode, publicE
 }) {
   const { id, stories, briefingDate } = briefing;
   const [settings] = useState(() => readingSettings(readReceivedStorage("achim-gyeol-reader-preferences")));
+  const layoutKey = "achim-gyeol-list-layout";
+  const [titlesOnly, setTitlesOnly] = useState(() => readReceivedStorage(layoutKey) === "titles");
   const [view, setView] = useState<EditionView>(defaultEditionView);
   const { category, query, order } = view;
   const core = useMemo(() => coreStories(briefing), [briefing]);
@@ -153,6 +155,11 @@ function ReceivedEdition({ briefing, fragment, report, showLatest, mode, publicE
   const listId = contentsId(mode);
   const delivery = mode === "delivery";
   const readRef = useRef(read);
+  // Shared links can open a story beyond the pages mounted by the public list.
+  const storyIndex = story ? matches.indexOf(story) : -1;
+  if (!delivery && storyIndex >= view.visible) {
+    setView({ ...view, visible: (Math.floor(storyIndex / editionPageSize) + 1) * editionPageSize });
+  }
   const [font, setFont] = useState<FontSize>(() => {
     const saved = readReceivedStorage(fontKey);
     return saved === "small" || saved === "large" ? saved : "normal";
@@ -221,12 +228,16 @@ function ReceivedEdition({ briefing, fragment, report, showLatest, mode, publicE
   }
 
   if (!story) return <NewsEditionIndex mode={mode} briefing={briefing}
+    titlesOnly={titlesOnly} onLayoutChange={next => {
+      setTitlesOnly(next);
+      writeReceivedStorage(layoutKey, next ? "titles" : "full");
+    }}
     view={view} matches={matches} read={read} showLatest={showLatest}
     coreIds={new Set(core.map(item => item.id))} personalized={ordered.personalized}
     missingStory={fragment.startsWith("#news-")} onViewChange={setView} onOpen={openArticle} />;
 
   // A pasted article can lie outside the selected section.
-  const within = matches.some(item => item.id === story.id);
+  const within = storyIndex !== -1;
   const scope = within ? category : "";
   const sequence = within ? matches : ordered.stories;
   const offset = sequence.findIndex(item => item.id === story.id);

@@ -110,13 +110,44 @@
   background: transparent;
   position: static;
 }
-.page .save small, .page :global(.digest-options) span, .page :global(.discovery-options) small {
+.page .reading .save small, .page .options :global(.digest-options) span,
+.page :global(.preference-discovery) :global(.discovery-options) small,
+.page :global(.preference-discovery) :global(.discovery-footer) p {
   color: var(--subtle);
   font-size: 14px;
 }
 .page :global(.discovery-options) button { grid-template-columns: minmax(0,1fr) auto; }
 .page :global(.preference-discovery) { margin-top: 28px; }
-.page .options :global(.choice-grid) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8em),1fr)); gap: 8px; }
+.page .selection {
+  display: flex;
+  align-items: center;
+  gap: 0 12px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--green);
+}
+.page .selection button {
+  min-height: 44px;
+  margin-inline-start: auto;
+  color: #09634a;
+  font-weight: 700;
+  font-size: inherit;
+}
+.page .options :global(.choice-grid) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.125em),1fr));
+  margin-top: 0;
+  gap: 8px;
+}
+.page .options :global(.choice-grid) button { padding-inline: 10px; gap: 6px; }
+.page .save button[aria-describedby="topic-selection"] { cursor: not-allowed; }
+@media (hover: hover) {
+  .page .selection button:hover { text-decoration: underline; text-underline-offset: 4px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .page .options button { transition: background-color 140ms ease, border-color 140ms ease; }
+}
 .page .options :global(.digest-options) { grid-template-columns: repeat(auto-fit,minmax(min(100%, 10em),1fr)); }
 .page .reading :global(.preference-block):last-child { padding-bottom: 0; border: none; }
 .page .reading :global(.choice-grid) button:not([aria-pressed=true]) svg { visibility: hidden; }

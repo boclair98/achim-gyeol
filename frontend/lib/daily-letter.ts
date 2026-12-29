@@ -71,6 +71,12 @@ export function koreaToday(): string {
   return `${parts.find(part => part.type === 'year')?.value}-${parts.find(part => part.type === 'month')?.value}-${parts.find(part => part.type === 'day')?.value}`;
 }
 
+function validSources(sources: Story['sources']) {
+  return Array.isArray(sources) && sources.every(source =>
+    source && typeof source.publisher === 'string' && typeof source.url === 'string' &&
+    (source.publishedAt == null || typeof source.publishedAt === 'string'));
+}
+
 export function parseLiveBriefing(value: unknown): Briefing {
   if (!value || typeof value !== 'object') throw new Error('Invalid edition');
   const data = value as Briefing;
@@ -78,11 +84,21 @@ export function parseLiveBriefing(value: unknown): Briefing {
   for (const value of [data.briefingDate, data.coverageDate]) {
     if (value && (typeof value !== 'string' || !validEditionDate(value))) throw new Error('Invalid publication date');
   }
+  if (data.productionReady != null && typeof data.productionReady !== 'boolean') throw new Error('Invalid publication status');
   if (data.coreStoryIds != null && !Array.isArray(data.coreStoryIds)) throw new Error('Invalid core selection');
   const ids = new Set<number>();
   for (const story of data.stories) {
-    if (!Number.isSafeInteger(story.id) || ids.has(story.id) || typeof story.title !== 'string' || typeof story.summary !== 'string' || typeof story.category !== 'string' || !Array.isArray(story.sources)) throw new Error('Invalid story');
-    if (story.sources.some(source => !source || typeof source.publisher !== 'string' || typeof source.url !== 'string')) throw new Error('Invalid source');
+    if (!story || !Number.isSafeInteger(story.id) || ids.has(story.id) || typeof story.title !== 'string' || typeof story.summary !== 'string' || typeof story.category !== 'string') throw new Error('Invalid story');
+    const text = [story.oneLineSummary, story.whyItMatters, story.whatToWatch, story.uncertainty,
+      story.backgroundContext, story.plainExplanation, story.imageUrl, story.imagePublisher];
+    if (text.some(field => field != null && typeof field !== 'string')) throw new Error('Invalid story text');
+    if (!validSources(story.sources)) throw new Error('Invalid source');
+    if (story.claims != null && (!Array.isArray(story.claims) || story.claims.some(claim =>
+      typeof claim?.statement !== 'string' || !validSources(claim.sources)))) throw new Error('Invalid evidence');
+    if (story.corrections != null && (!Array.isArray(story.corrections) || story.corrections.some(correction =>
+      typeof correction?.reason !== 'string' || typeof correction.correctedAt !== 'string' ||
+      (correction.changes != null && (!Array.isArray(correction.changes) ||
+        correction.changes.some(change => typeof change !== 'string')))))) throw new Error('Invalid correction');
     ids.add(story.id);
   }
   return data;

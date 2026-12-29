@@ -112,6 +112,59 @@ for (const path of ["/", "/briefing/", "/briefing/delivery/"]) {
   });
 }
 
+test("report failure is described on the field until the reader edits it", async ({ page }) => {
+  await serveIssue(page);
+  await page.route("**/api/stories/*/feedback", r => r.fulfill({ status: 503 }));
+  await page.goto("/briefing/?date=" + issue + "#news-4559");
+  await page.getByRole("button", { name: "오류 신고", exact: true }).click();
+  const field = page.getByRole("textbox", { name: /문제가 된 문장/ });
+  await field.fill("확인 요청");
+  await page.getByRole("button", { name: "신고 보내기" }).click();
+  const failure = page.getByRole("article").getByRole("alert");
+  await expect(failure).toContainText("접수를 확인하지 못했어요");
+  await expect(field).toHaveAccessibleDescription(/개인정보.*접수를 확인하지 못했어요/);
+  await field.fill("수정한 확인 요청");
+  await expect(failure).toHaveCount(0);
+  await expect(field).not.toHaveAccessibleDescription(/접수를 확인하지 못했어요/);
+  await expect(page.getByRole("button", { name: "신고 보내기" })).toBeEnabled();
+});
+
+test("reporting another story returns keyboard focus to the article choices", async ({ page }) => {
+  await serveIssue(page);
+  await page.route("**/api/stories/*/feedback", r => r.fulfill({ status: 204 }));
+  await page.goto("/");
+  await page.getByRole("button", { name: "오류 신고", exact: true }).press("Enter");
+  await page.getByRole("radio", { name: titles[2] }).check();
+  const field = page.getByRole("textbox", { name: /문제가 된 문장/ });
+  await field.fill("두 번째 신고 전에 선택을 초기화합니다.");
+  await page.getByRole("button", { name: "신고 보내기" }).press("Enter");
+  await page.getByRole("button", { name: "다른 기사 신고하기" }).press("Enter");
+  await expect(page.getByRole("radio", { name: titles[0] })).toBeFocused();
+  await expect(page.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(field).toHaveValue("");
+});
+
+test("keyboard users can close the report with Escape after a failed or successful submission", async ({ page }) => {
+  await serveIssue(page);
+  let attempts = 0;
+  await page.route("**/api/stories/*/feedback", route => route.fulfill({ status: ++attempts === 1 ? 503 : 204 }));
+  await page.goto("/briefing/delivery/?date=" + issue + "#news-4559");
+  const opener = page.getByRole("button", { name: "오류 신고", exact: true });
+  await opener.press("Enter");
+  const field = page.getByLabel(/문제가 된 문장/);
+  await field.fill("키보드로 신고한 뒤 초점을 확인합니다.");
+  await page.getByRole("button", { name: "신고 보내기" }).press("Enter");
+  await expect(page.getByText(/접수를 확인하지/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(opener).toBeFocused();
+  await opener.press("Enter");
+  await page.getByRole("button", { name: "다시 시도", exact: true }).press("Enter");
+  await expect(page.getByText("오류 신고를 접수했습니다.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(opener).toBeFocused();
+  expect(attempts).toBe(2);
+});
+
 test("unavailable and empty responses expose recovery without demo stories", async ({ page }) => {
   let attempt = 0;
   await page.route("**/api/briefings/today", r => {

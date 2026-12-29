@@ -1,10 +1,10 @@
 "use client";
 
 import { useMemo, useRef, useState, type MouseEvent } from "react";
-import { ArrowDown, ArrowRight, Check, ChevronDown, Search, X } from "lucide-react";
+import { ArrowDown, ArrowRight, Check, ChevronDown, Clock3, List, Search, X } from "lucide-react";
 import { briefingCategoryOrder, type Briefing, type Story } from "@/lib/briefing";
 import { confirmationLabel, defaultEditionView, editionPageSize, editionSourceCount, safeNewsUrl, type EditionView } from "@/lib/daily-letter";
-import { coverageDate, formatIssueDate, storyHref, type ReaderMode } from "@/lib/edition";
+import { coverageDate, editionReadingTime, formatIssueDate, storyHref, type ReaderMode } from "@/lib/edition";
 import { composeFullArticle } from "@/lib/received-reading";
 import { articleImage, storyAngle } from "./StoryNotes";
 import styles from "./ReceivedBriefing.module.css";
@@ -21,6 +21,8 @@ type IndexProps = {
   read: ReadonlySet<number>;
   showLatest: boolean;
   missingStory: boolean;
+  titlesOnly: boolean;
+  onLayoutChange: (titlesOnly: boolean) => void;
   onViewChange: (view: EditionView) => void;
   onOpen: OnOpen;
 };
@@ -28,7 +30,7 @@ type IndexProps = {
 export const contentsId = (mode: ReaderMode) => mode === "briefing" ? "mail-contents" : "received-contents";
 export const rowId = (mode: ReaderMode, id: number) => (mode === "briefing" ? "list-story-" : "received-story-") + id;
 
-export function NewsEditionIndex({ briefing, mode, view, matches, coreIds, personalized, read, showLatest, missingStory, onViewChange, onOpen }: IndexProps) {
+export function NewsEditionIndex({ briefing, mode, view, matches, coreIds, personalized, read, showLatest, missingStory, titlesOnly, onLayoutChange, onViewChange, onOpen }: IndexProps) {
   const delivery = mode === "delivery";
   const search = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLSelectElement>(null);
@@ -50,6 +52,7 @@ export function NewsEditionIndex({ briefing, mode, view, matches, coreIds, perso
   const opened = matches.filter(story => read.has(story.id)).length;
   const nextUnread = matches.find(story => !read.has(story.id));
   const date = briefingDate ? formatIssueDate(briefingDate) : briefing.dateLabel;
+  const duration = editionReadingTime(briefing.readMinutes);
   const coverage = briefing.coverageDate || (briefingDate && coverageDate(briefingDate));
   const update = (change: Partial<EditionView>) => onViewChange({ ...view, visible: editionPageSize, ...change });
   function showMore() {
@@ -65,19 +68,26 @@ export function NewsEditionIndex({ briefing, mode, view, matches, coreIds, perso
         <time dateTime={briefingDate}>{date}{!showLatest && briefing.productionReady && " 발행"}</time>
       </div>
       <h1 id="received-edition-title" tabIndex={-1}>아침 뉴스</h1>
-      <span className={styles.editionFacts}>기사 {stories.length}건</span>
+      <span className={styles.editionFacts}>기사 {stories.length}건
+        {duration && <span><Clock3 size={14} aria-hidden="true" />{duration}</span>}
+      </span>
       {coverage && <div className={tools.coverage}>{formatIssueDate(coverage)} 보도 기준</div>}
     </header>
     <div className={tools.filters}>
       <div className={tools.search}>
         <Search size={17} aria-hidden="true" />
         <input ref={search} type="search" aria-label="기사 검색" aria-controls={target} value={view.query}
-          placeholder="이 발행본에서 검색" onChange={event => update({ query: event.target.value })} />
+          placeholder="기사 검색" onChange={event => update({ query: event.target.value })} />
         {view.query && <button type="button" aria-label="검색어 지우기" onClick={() => {
           update({ query: "" });
           search.current?.focus();
         }}><X size={17} aria-hidden="true" /></button>}
       </div>
+      <button className={tools.layout} type="button" aria-pressed={titlesOnly} aria-controls={target}
+        onClick={() => onLayoutChange(!titlesOnly)}>
+        {titlesOnly ? <Check size={17} aria-hidden="true" /> : <List size={17} aria-hidden="true" />}
+        제목만<span className={styles.visuallyHidden}> 보기</span>
+      </button>
       {delivery && counts.size > 1 && <div className={styles.sectionControls}>
         <label className={styles.sectionPicker}>
           <span className={styles.visuallyHidden}>뉴스 분야</span>
@@ -123,9 +133,9 @@ export function NewsEditionIndex({ briefing, mode, view, matches, coreIds, perso
       {nextUnread && <a id="received-continue" href={linkTo(mode, nextUnread.id, briefingDate)}
         onClick={event => onOpen(event, nextUnread.id)} className={styles.textAction}>이어서 읽기 <ArrowRight size={16} aria-hidden="true" /></a>}
     </aside>}
-    {visible.length ? <ol id={target} className={styles.storyList}>
+    {visible.length ? <ol id={target} className={styles.storyList} data-titles-only={titlesOnly}>
       {visible.map((story, index) => <StoryRow key={story.id} mode={mode} story={story} date={briefingDate} index={index}
-        lead={editingOrder && index === 0} core={coreIds.has(story.id)} opened={read.has(story.id)} onOpen={onOpen} />)}
+        titlesOnly={titlesOnly} lead={!titlesOnly && editingOrder && index === 0} core={coreIds.has(story.id)} opened={read.has(story.id)} onOpen={onOpen} />)}
     </ol> : <div id={target} className={tools.empty}>
       <h2>조건에 맞는 기사가 없어요</h2>
       <p>검색어를 바꾸거나 다른 분야를 골라보세요.</p>
@@ -147,16 +157,17 @@ function leadFollowUp(story: Story) {
   if (watch.length === 1 && watch[0].length <= 80 && watch[0] !== story.oneLineSummary && watch[0] !== story.title) return watch[0];
 }
 
-function StoryRow({ story, index, date, opened, onOpen, mode, lead, core }: {
+function StoryRow({ story, index, date, opened, onOpen, mode, lead, core, titlesOnly }: {
   story: Story; index: number; date?: string; opened: boolean; onOpen: OnOpen; mode: ReaderMode; lead: boolean; core: boolean;
+  titlesOnly: boolean;
 }) {
   const delivery = mode === "delivery";
   const confidence = confirmationLabel(story);
-  const detail = storyAngle(story, date) || (lead ? leadFollowUp(story) : undefined);
+  const detail = titlesOnly ? undefined : storyAngle(story, date) || (lead ? leadFollowUp(story) : undefined);
   const angle = detail !== story.title ? detail : undefined;
   const sources = story.sources.filter(source => safeNewsUrl(source.url));
   const count = editionSourceCount(story);
-  const href = articleImage(story);
+  const href = titlesOnly ? undefined : articleImage(story);
   const [failed, setFailed] = useState<string>();
   const hasPhoto = !!href && href !== failed;
   return <li className={lead ? styles.leadItem : undefined}>
@@ -181,12 +192,12 @@ function StoryRow({ story, index, date, opened, onOpen, mode, lead, core }: {
           </span>}
         </span>
         {angle && <span className={styles.angle}>{angle}</span>}
-        <span className={styles.rowFooter}>
+        {!titlesOnly && <span className={styles.rowFooter}>
           {sources.length > 0 && <span className={styles.rowSources}>
             {sources[0].publisher}{count > 1 && " · 출처 " + count + "곳"}
           </span>}
           <span className={styles.rowAction}>기사 읽기 <ArrowRight size={17} aria-hidden="true" /></span>
-        </span>
+        </span>}
       </span>
       {lead && hasPhoto && <figure className={styles.photo + " " + styles.rowPhoto} data-news-photo>
         <span>

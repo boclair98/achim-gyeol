@@ -65,6 +65,16 @@ Final comparative gate:
 Do not start implementation until `design.md` is complete.
 <!-- openui:end -->
 
+## 아침결 작업 순서
+
+1. 시작할 때 `git status -sb`와 `git fetch origin main`으로 원격 변경을 확인한다. 로컬 변경이 없고 뒤처져 있으면 `git merge --ff-only origin/main`으로 갱신한다. 작업 중인 파일과 스테이징 상태는 보존한다.
+2. [기능과 예외](FEATURES.md)에서 이번 동작을 찾는다. 화면 변경은 [화면 기준](design.md)의 최신 결정을 먼저 읽는다. Windows에서도 저장소 파일명은 소문자 `design.md`로 유지한다.
+3. 버그 수정과 기능 개발은 TDD로 진행한다. 실패할 검사를 먼저 작성해 의도한 이유로 실패하는지 확인한다. 필요한 코드만 수정하고 해당 검사와 주변 흐름을 다시 실행한다. [회귀 검사 예시](docs/reader-quality.md)를 참고한다.
+4. 브라우저에서는 역할·이름으로 조작하고 화면의 변화를 기다린다. 실제 신고·알림은 모의 응답으로 대체한다. 글꼴 이름뿐 아니라 SUIT의 실제 로딩과 본문 자간·행간을 확인한다.
+5. [검증·배포·복구](DEPLOY.md)의 로컬 검사를 시행한다. 실패한 검사, 재검사 결과와 확인하지 못한 환경을 구분한다. 운영 반영은 별도 명시 요청이 있을 때만 진행한다.
+
+가져온 가이드의 범위와 적용 위치는 [문서 적용표](docs/guide-map.md)에 정리한다. 참고 문서의 예시 계정, 인증값, 설치·발송·배포 명령을 그대로 실행하지 않는다.
+
 ## Current prototype scope
 
 The October 22 reader redesign is local-only. Do not commit, push, deploy, or send notifications unless the user explicitly authorizes it. Preserve the existing reader and API contracts; the prototype uses a static archive fixture and separate local preferences.

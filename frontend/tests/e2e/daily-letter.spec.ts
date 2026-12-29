@@ -20,6 +20,20 @@ function edition(count = 29) {
   };
 }
 
+test('a shared article beyond the first page returns to its own visible headline', async ({ page }) => {
+  const data = edition();
+  await page.route('**/api/briefings/' + data.briefingDate, route => route.fulfill({ json: data }));
+  await page.goto('/briefing/?date=' + data.briefingDate + '&story=917');
+  await expect(page.locator('#news-917')).toBeFocused();
+  await page.getByRole('link', { name: '기사 목록', exact: true }).press('Enter');
+  const row = page.locator('#list-story-917');
+  await expect(row).toBeFocused();
+  await expect(row).toBeInViewport();
+  await expect(page.locator('[data-list-story]')).toHaveCount(24);
+  await page.getByRole('button', { name: /기사 더 보기/ }).click();
+  await expect(page.locator('#list-story-924')).toBeFocused();
+});
+
 test('29-story edition keeps every headline accessible without mounting every article', async ({ page }) => {
   let requests = 0;
   await page.route('**/api/briefings/today', route => { requests++; return route.fulfill({ json: edition() }); });

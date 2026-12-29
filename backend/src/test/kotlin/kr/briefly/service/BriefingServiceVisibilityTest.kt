@@ -26,6 +26,48 @@ class BriefingServiceVisibilityTest {
     private val service = BriefingService(editionRepository, storyRepository, feedbackRepository, correctionRepository, BriefingCoveragePolicy(1, 1))
 
     @Test
+    fun `제목과 미리보기를 교체한 뒤에도 남은 내부 수치 경고를 독자에게 한 번만 알린다`() {
+        val date = LocalDate.of(2026, 12, 25)
+        val issue = edition(date, EditorialState.PUBLISHED, 45)
+        val reason = "장중 최고가는 공개되지 않았다."
+        val suffix = ". 인용한 두 보도의 제목과 설명에서 값·단위·범위 표현까지 일치하는지 확인하지 못했어요."
+        val original = "$reason 제목(1340원), 첫 문장(28일 · 1340원), 본문 1번째 문장(28일 · 1340원)$suffix"
+        val item = issue.stories.single().apply {
+            verificationStatus = VerificationStatus.DEVELOPING
+            uncertainty = original
+        }
+        `when`(editionRepository.findByBriefingDate(date)).thenReturn(issue)
+
+        val response = service.byDate(date).stories.single()
+        assertThat(response.uncertainty).startsWith(reason).containsOnlyOnce("28일").containsOnlyOnce("1340원")
+            .contains("두 매체", "확인하지 못했습니다").doesNotContain("첫 문장", "제목(", "본문 1번째")
+        assertThat(item.uncertainty).isEqualTo(original)
+
+        item.uncertainty = "본문 2번째 문장(100명 · 최대 · 0.25%p), 영향(100명 · 최대)$suffix"
+        assertThat(item.readerUncertainty()).containsOnlyOnce("최대 100명").contains("0.25%p")
+        for (note in listOf("제목(이전 판)과 이번 판을 비교했습니다.", "별도 안내(28일)$suffix")) {
+            item.uncertainty = note
+            assertThat(item.readerUncertainty()).isEqualTo(note)
+        }
+    }
+
+    @Test
+    fun `두 매체에만 근거한 기사와 문장별 근거가 부족한 기사를 구별한다`() {
+        val item = story(Category.ECONOMY, 1).apply {
+            verificationStatus = VerificationStatus.DEVELOPING
+            qualityScore = 60
+            addSource(NewsSource("연관 자료", "https://example.go.kr/notice", OffsetDateTime.now(), primarySource = true))
+        }
+        assertThat(item.readerUncertainty()).contains("두 매체", "1차 자료").doesNotContain("검증 완료 기준")
+        item.claims.single().sourceIndexes = "0"
+        assertThat(item.readerUncertainty()).contains("독립 근거가 두 곳보다 적습니다").doesNotContain("두 매체")
+        item.claims.single().sourceIndexes = "0,2"
+        assertThat(item.readerUncertainty()).doesNotContain("1차 자료")
+        item.uncertainty = "신청 마감일은 정해지지 않았다."
+        assertThat(item.readerUncertainty()).isEqualTo(item.uncertainty)
+    }
+
+    @Test
     fun `검수 중인 최신판 대신 가장 최근 발행본을 공개한다`() {
         val published = edition(LocalDate.of(2026, 8, 12), EditorialState.AUTO_APPROVED, 12)
         `when`(editionRepository.findReadable(today, true, ready, PageRequest.of(0, 1))).thenReturn(listOf(published))

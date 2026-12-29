@@ -192,7 +192,7 @@ function compactEvent(text: string) {
     .map(word => word === "숨졌다" ? "사망" : word === "줄인다" || word === "축소한다" ? "축소" : word);
 }
 
-const figureWarning = /(?:수치|숫자|금액).{0,45}(?:엇갈|다르|달랐|일치하지 않|확인할 수 없|확인하기(?:는|가|도)?\s*(?:어렵|어려)|확인하지 못|확인되지 않|교차 확인 중)/u;
+const figureWarning = /(?:수치|숫자|금액|값과 조건).{0,45}(?:엇갈|다르|달랐|일치하지 않|확인할 수 없|확인하기(?:는|가|도)?\s*(?:어렵|어려)|확인하지 못|확인되지 않|교차 확인 중)/u;
 const namedSubject = /(주석|대통령|총리|장관|위원장|후보자?|의원|대표|회장|교수|감독)(?:은|는|이|가)\s/u;
 
 // A Korean follow-up can shorten a full name and office to "성 + 전/현 + 직함".
@@ -271,6 +271,17 @@ export function articleEvidence(story: Story) {
 
 export function corroboratedStatements(story: Story) {
   return articleEvidence(story).filter(claim => listedOutlets(claim) >= 2 && !isCaveat(claim.statement)).map(claim => claim.statement.trim());
+}
+
+// A short deck must be a complete, published sentence. Do not split an
+// eligibility condition from its exception or quote pre-correction evidence.
+export function frontPageDetail(story: Story) {
+  if (story.verificationStatus !== "VERIFIED" || story.corrections?.length ||
+      figureWarning.test(story.uncertainty ?? "") || disagreement.test(story.uncertainty ?? "") ||
+      threshold.test(story.summary) || cap.test(story.summary) || /다만|제외|예외|조건|이내/.test(story.summary)) return;
+  const supported = new Set(corroboratedStatements(story));
+  return publishedSentences(story).slice(1).find(line =>
+    line !== story.title && line !== story.oneLineSummary && line.length <= 90 && supported.has(line));
 }
 
 // A price can be in the body while the change from the previous close

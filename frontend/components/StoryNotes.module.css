@@ -1,8 +1,8 @@
 .followup {
   margin-block: 24px 18px;
   font-size: var(--read-size, var(--letter-prose, 18px));
-  line-height: 1.75;
-  letter-spacing: -.012em;
+  line-height: var(--reader-leading, 1.68);
+  letter-spacing: 0;
   color: var(--prose, var(--ink));
 }
 .kicker { color: var(--accent, var(--action)); font-size: 14px; font-weight: 600; }
@@ -14,9 +14,9 @@
 .guide, .evidence {
   margin-block: clamp(20px, 3vw, 28px);
   font-size: var(--read-size, var(--letter-prose, 17px));
-  line-height: 1.74;
+  line-height: var(--reader-leading, 1.68);
   color: var(--prose, var(--ink));
-  letter-spacing: -.012em;
+  letter-spacing: 0;
 }
 .guide {
   container-type: inline-size;
@@ -102,6 +102,21 @@
 .evidence li { padding-block: 12px 6px; border-top: 1px solid var(--achim-border); }
 .evidence li::marker { font-weight: 700; color: var(--action); }
 .evidence li > div { display: flex; flex-wrap: wrap; column-gap: 18px; }
+.returnToText {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  color: var(--accent);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  background: none;
+}
+.returnToText:hover { text-decoration: underline; text-underline-offset: 4px; }
 .evidence > section { padding-block: 14px 18px; }
 .sourceRole {
   display: inline-block;
@@ -184,7 +199,7 @@
 .bySource[open] > ul li {
   color: var(--prose, var(--ink));
   font-size: var(--read-size, var(--letter-prose));
-  line-height: 1.75;
+  line-height: var(--reader-leading, 1.68);
   border: none;
 }
 .bySource li + li { margin-top: 10px; }

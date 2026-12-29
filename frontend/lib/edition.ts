@@ -20,6 +20,10 @@ export function formatIssueDate(date: string): string {
   return issueFormatter.format(Date.parse(date + "T00:00:00Z"));
 }
 
+export function editionReadingTime(minutes: number) {
+  return Number.isSafeInteger(minutes) && minutes > 0 ? "약 " + minutes + "분" : "";
+}
+
 export function nextAlert(now = new Date()): Date {
   const slot = new Date(issueDateInKorea(now) + "T07:30:00Z");
   if (slot.getTime() <= now.getTime() + KST) slot.setUTCDate(slot.getUTCDate() + 1);

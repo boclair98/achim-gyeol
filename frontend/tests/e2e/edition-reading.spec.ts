@@ -33,6 +33,41 @@ for (const route of routes) {
   const prefix = delivery ? "#received-story-" : "#list-story-";
   const rows = delivery ? "[data-received-story]" : "[data-list-story]";
   const label = delivery ? "뉴스 목록" : "기사 목록";
+  test(route + " 한글 본문은 실제 SUIT로 표시하고 글자 크기를 바꿔도 자간과 행간을 지킨다", async ({ page }) => {
+    await page.route("**/api/briefings/**", r => r.fulfill({ json: example }));
+    await page.goto(route + "?date=" + date);
+    await expect(page.locator("html")).toHaveAttribute("lang", "ko");
+    const dateLabel = page.getByText(/2026년 12월 25일 금요일 발행/);
+    await expect(dateLabel).toBeVisible();
+    expect.soft(await dateLabel.evaluate(node => getComputedStyle(node).letterSpacing)).toMatch(/^(normal|0px)$/);
+    await page.getByRole("link", { name: /한미 정상회담/ }).press("Enter");
+    const article = page.getByRole("article", { name: titles[5] });
+    await expect(article).toBeFocused();
+    const body = article.locator("[data-article-body]").getByRole("paragraph");
+    await expect(body).toHaveCount(2);
+    const loaded = await article.evaluate(async node => {
+      const family = getComputedStyle(node).fontFamily.split(",")[0];
+      const faces = await Promise.all([400, 600, 700].map(weight =>
+        document.fonts.load(weight + " 18px " + family, "아침결")));
+      return faces.map(group => group.some(face => /suit/i.test(face.family) && face.status === "loaded"));
+    });
+    expect(loaded).toEqual([true, true, true]);
+    for (const name of ["기본", "크게", "작게"]) {
+      const button = page.getByRole("button", { name, exact: true });
+      await button.click();
+      await expect(button).toHaveAttribute("aria-pressed", "true");
+      for (const line of [...await body.all(), article.getByText("별도의 배경 설명입니다.", { exact: true })]) {
+        const metrics = await line.evaluate(el => {
+          const css = getComputedStyle(el);
+          return { spacing: css.letterSpacing, style: css.fontStyle, wrap: css.wordBreak,
+            leading: parseFloat(css.lineHeight) / parseFloat(css.fontSize), fits: el.scrollWidth <= el.clientWidth };
+        });
+        expect(metrics.spacing).toMatch(/^(normal|0px)$/);
+        expect(metrics).toMatchObject({ style: "normal", wrap: "keep-all", fits: true });
+        expect(metrics.leading).toBeCloseTo(1.68, 2);
+      }
+    }
+  });
   test(route + " 핵심 중복 없이 관심 분야를 우선하고 여섯 번째 기사를 찾은 뒤 같은 위치로 돌아온다", async ({ page }) => {
     let calls = 0;
     await page.route("**/api/briefings/**", request => {

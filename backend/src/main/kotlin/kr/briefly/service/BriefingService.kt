@@ -71,8 +71,10 @@ class BriefingService(
         require(limit in 1..ARCHIVE_PAGE_SIZE)
         val tomorrow = LocalDate.now(SEOUL).plusDays(1)
         val cursor = minOf(beforeDate ?: tomorrow, tomorrow)
-        return editionRepository.findArchiveBefore(cursor, publicStates, PageRequest.of(0, limit)).map { edition ->
-            val visible = edition.stories.filter { it.isPublic() }
+        val editions = editionRepository.findArchiveBefore(cursor, publicStates, PageRequest.of(0, limit))
+            .associateWith { edition -> edition.stories.filter { it.isPublic() } }
+        val corrected = correctedHeadlineIds(editions.values.flatMap { it.take(5) })
+        return editions.map { (edition, visible) ->
             val preview = visible.take(5)
             ArchiveEditionResponse(
                 id = requireNotNull(edition.id), briefingDate = edition.briefingDate,
@@ -80,7 +82,7 @@ class BriefingService(
                 lead = edition.readerLead(visible), readMinutes = edition.readMinutes,
                 verifiedCount = visible.count { it.verificationStatus == VerificationStatus.VERIFIED },
                 storyCount = visible.size, categories = visible.map { categoryLabel(it.category) }.distinct(),
-                headlines = preview.map { it.publicTitle() },
+                headlines = preview.map { it.publicTitle(it.currentClaims(it.id in corrected)) },
                 headlineIds = preview.map { requireNotNull(it.id) },
             )
         }
@@ -109,10 +111,11 @@ class BriefingService(
         // keyset order, and advance the external cursor on a visible match, never a skip.
         while (true) {
             val batch = storyRepository.searchTitleCandidates(
-                term, FIGURE_CAUTION, from, through, after.first, after.second, desks, publicStates, page,
+                term, searchSpaces, FIGURE_CAUTION, from, through, after.first, after.second, desks, publicStates, page,
             )
+            val corrected = correctedHeadlineIds(batch)
             for (story in batch) {
-                val title = story.publicTitle()
+                val title = story.publicTitle(story.currentClaims(story.id in corrected))
                 if (!title.filterNot(Char::isWhitespace).contains(term, ignoreCase = true)) continue
                 if (items.size == limit) {
                     val next = items.last().let { "${it.briefingDate}:${it.id}" }
@@ -123,6 +126,13 @@ class BriefingService(
             if (batch.size < page.pageSize) return StorySearchResponse(items, null)
             after = batch.last().let { it.edition.briefingDate to requireNotNull(it.id) }
         }
+    }
+
+    // Only legacy substitute titles depend on evidence. Fetch correction flags once
+    // per batch, without loading correction text or querying every headline.
+    private fun correctedHeadlineIds(stories: List<NewsStory>): Set<Long> {
+        val ids = stories.filter { it.usesClaimHeadline() }.mapNotNull { it.id }
+        return if (ids.isEmpty()) emptySet() else correctionRepository.correctedIds(ids)
     }
 
     @Transactional(readOnly = true)
@@ -223,10 +233,11 @@ class BriefingService(
                 val storyId = requireNotNull(story.id)
                 val corrections = correctionsByStory[storyId].orEmpty()
                 val sources = story.sources.map { SourceResponse(it.publisher, it.url, it.publishedAt.atZoneSameInstant(SEOUL).toOffsetDateTime().toString(), it.primarySource) }
-                val claims = story.claims.filter { corrections.isEmpty() || it.statement in story.summary }.map { claim ->
+                val current = story.currentClaims(corrections.isNotEmpty())
+                val claims = current.map { claim ->
                     ClaimResponse(claim.statement, story.directSources(claim, sources))
                 }
-                val headline = story.publicTitle()
+                val headline = story.publicTitle(current)
                 val image = story.imageUrl?.takeIf(::isArticleImageUrl)
                 val preview = if (corrections.isNotEmpty()) firstSentence(story.summary)
                     else story.readerPreview() ?: firstSentence(story.summary)
@@ -234,7 +245,7 @@ class BriefingService(
                     storyId, categoryLabel(story.category), headline,
                     preview,
                     story.summary, story.whyItMatters, story.whatToWatch, story.verificationStatus, story.qualityScore,
-                    story.readerUncertainty(), claims.any { it.sources.isNotEmpty() }, claims, sources,
+                    story.readerUncertainty(current), claims.any { it.sources.isNotEmpty() }, claims, sources,
                     corrections,
                     viewerInterest = signals[storyId]?.type?.toStoryInterest(),
                     // Null is a legacy edition without these fields; an explicit
@@ -300,6 +311,8 @@ class BriefingService(
     companion object {
         const val ARCHIVE_PAGE_SIZE = 30
         private val SEOUL = ZoneId.of("Asia/Seoul")
+        // PostgreSQL and H2 differ on regex whitespace. Match the Kotlin title check exactly.
+        private val searchSpaces = (Char.MIN_VALUE..Char.MAX_VALUE).filter(Char::isWhitespace).joinToString("", "[", "]+")
         private val searchCursor = Regex("""([0-9]{4}-[0-9]{2}-[0-9]{2}):([1-9][0-9]{0,18})""")
         private val publicStates = setOf(EditorialState.AUTO_APPROVED, EditorialState.APPROVED, EditorialState.PUBLISHED)
         private val interestFeedbackTypes = listOf(FeedbackType.INTERESTED, FeedbackType.NOT_INTERESTED)

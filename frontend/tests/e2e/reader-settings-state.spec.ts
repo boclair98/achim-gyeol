@@ -151,6 +151,70 @@ test("a late preferences response cannot overwrite an edit or the saved request"
   expect(body).not.toHaveProperty("deliveryTime");
 });
 
+async function delayPreferences(page: Page, server: typeof serverSettings) {
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  const writes: unknown[] = [];
+  await page.route("**/api/reader/preferences", async route => {
+    if (route.request().method() === "GET") {
+      await delayed;
+      return route.fulfill({ json: server });
+    }
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: {} });
+  });
+  await page.goto("/preferences/");
+  return { release, writes };
+}
+
+test("a reading edit during loading preserves the existing opt-out on save", async ({ page }) => {
+  const { release, writes } = await delayPreferences(page, { ...serverSettings, consent: false });
+  const save = page.getByRole("button", { name: "설정 저장", exact: true });
+  await page.getByRole("button", { name: /깊게/ }).click();
+  await expect(save).toBeDisabled();
+  release();
+  await save.click();
+  await expect(page.getByRole("status")).toContainText("저장했습니다");
+  expect(writes).toMatchObject([{ digestSize: "deep", consent: false }]);
+  await expect(page.getByRole("checkbox", { name: /브리핑 수신/ })).not.toBeChecked();
+});
+
+test("a failed settings lookup cannot silently opt a reader in or out", async ({ page }) => {
+  let attempts = 0;
+  const writes: unknown[] = [];
+  await page.route("**/api/reader/preferences", route => {
+    if (route.request().method() === "GET") {
+      if (++attempts === 1) return route.fulfill({ status: 503 });
+      return route.fulfill({ json: { ...serverSettings, consent: false } });
+    }
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: {} });
+  });
+  await page.goto("/preferences/");
+  const reconnect = page.getByRole("button", { name: "다시 연결", exact: true });
+  await expect(reconnect).toBeVisible();
+  await page.getByRole("button", { name: /깊게/ }).click();
+  const save = page.getByRole("button", { name: "설정 저장", exact: true });
+  await save.click();
+  await expect(page.getByRole("status")).toBeVisible();
+  expect(writes).toEqual([]);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("achim-gyeol-reader-preferences")!).digestSize)).toBe("deep");
+  await reconnect.click();
+  await expect(page.getByRole("checkbox", { name: /브리핑 수신/ })).not.toBeChecked();
+  await save.click();
+  await expect(page.getByRole("status")).toContainText("저장했습니다");
+  expect(writes).toEqual([{ categories: allCategories, digestSize: "deep", consent: false }]);
+});
+
+test("withdrawing consent during loading leaves the saved reading settings intact", async ({ page }) => {
+  const { release, writes } = await delayPreferences(page, { categories: "경제", digestSize: "compact", consent: true });
+  await page.getByRole("checkbox", { name: /브리핑 수신/ }).uncheck();
+  release();
+  await page.getByRole("button", { name: "설정 저장", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("저장했습니다");
+  expect(writes).toEqual([{ categories: ["경제"], digestSize: "compact", consent: false }]);
+});
+
 test("failed online save retains local input and can be retried", async ({ page }) => {
   let saves = 0;
   await page.route("**/api/reader/preferences", route => {

@@ -48,6 +48,39 @@ async function readArticle(page: Page, row: Locator) {
 }
 
 for (const reader of readers) {
+  test(reader.name + "의 중복 인용은 실제로 연결된 본문에만 복귀 버튼을 둔다", async ({ page }) => {
+    const statement = "원·달러 환율이 하락했다.";
+    const row = await openList(page, reader, {
+      title: "원·달러 환율 하락", summary: statement,
+      claims: sources.map(source => ({ statement, sources: [source] })),
+    });
+    const article = await readArticle(page, row);
+    await article.getByRole("button", { name: /^1번째 문장 근거/ }).click();
+    await expect(article.getByRole("button", { name: "본문으로 돌아가기" })).toHaveCount(1);
+  });
+
+  test(reader.name + "에서 문장 근거를 읽고 바로 그 문장으로 돌아온다", async ({ page }) => {
+    const first = "원·달러 환율이 하락했다.";
+    const second = "오후 거래에서도 하락세가 이어졌다.";
+    const row = await openList(page, reader, {
+      title: "원·달러 환율 하락", summary: first + " " + second,
+      claims: [{ statement: second, sources }, { statement: first, sources }],
+    });
+    const article = await readArticle(page, row);
+    const url = page.url();
+    const reference = article.getByRole("button", { name: /^2번째 문장 근거/ });
+    await reference.press("Enter");
+    const evidence = article.locator("details li").filter({ hasText: second });
+    await expect(evidence).toBeFocused();
+    const back = evidence.getByRole("button", { name: "본문으로 돌아가기" });
+    await expect(back).toBeVisible();
+    expect((await back.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await back.press("Enter");
+    await expect(reference).toBeFocused();
+    await expect(reference).toBeInViewport({ ratio: 1 });
+    await expect(page).toHaveURL(url);
+  });
+
   test(`${reader.name}에서 목차로 문장 근거와 해설을 오가고 원문별 인용을 확인한다`, async ({ page }) => {
     const first = "원·달러 환율이 하락했다.";
     const second = "오후 거래에서도 하락세가 이어졌다.";

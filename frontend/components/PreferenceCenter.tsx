@@ -9,7 +9,7 @@ import styles from "./PreferenceCenter.module.css";
 import { deviceHeaders } from "@/lib/device";
 
 const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
-const categories = ["정책", "경제", "금융", "사회", "국제", "테크", "생활", "문화", "스포츠", "e스포츠"];
+const categories = defaultReaderPreferences.categories;
 const discoveryFeatures = [
   { key: "deep_briefing", title: "심화 브리핑·주간 리포트", description: "한 주의 흐름과 배경까지 이어서 보기" },
   { key: "custom_topics", title: "내가 고른 주제·키워드", description: "관심 키워드의 변화를 따로 모아 보기" },
@@ -83,7 +83,8 @@ export function PreferenceCenter() {
   const [loadingPreferences, setLoadingPreferences] = useState(true);
   const [localReady, setLocalReady] = useState(false);
   const [reload, setReload] = useState(0);
-  const edited = useRef(0);
+  const readingEdited = useRef(false);
+  const consentEdited = useRef(false);
   const featureEdited = useRef(false);
   const mutationLock = useRef(false);
   const knownHeaders = useRef<Record<string, string> | null>(null);
@@ -108,7 +109,7 @@ export function PreferenceCenter() {
     const timer = window.setTimeout(() => {
       try {
         const stored = window.localStorage.getItem(preferenceKey);
-        if (stored && edited.current === 0) setPreferences(normalizePreferences(JSON.parse(stored)));
+        if (stored) setPreferences(normalizePreferences(JSON.parse(stored)));
       } catch { /* A blocked or malformed local copy must not break the form. */ }
       try {
         const storedInterest = window.localStorage.getItem(interestKey);
@@ -127,7 +128,6 @@ export function PreferenceCenter() {
 
   useEffect(() => {
     const controller = new AbortController();
-    const revision = edited.current;
     const timer = window.setTimeout(() => {
       let headers: Record<string, string>;
       try { headers = requestHeaders(); }
@@ -137,19 +137,22 @@ export function PreferenceCenter() {
         .then(serverPreferences), activeRequests.current, controller.signal)
         .then((server) => {
           if (!controller.signal.aborted) {
-            if (edited.current === revision && revision === 0) setPreferences((current) => ({ ...current, ...server }));
+            // A reading edit is independent of consent. Saving sends both together.
+            const reading = readingEdited.current ? {} : { categories: server.categories, digestSize: server.digestSize };
+            const consent = consentEdited.current ? {} : { consent: server.consent };
+            setPreferences(current => ({ ...current, ...reading, ...consent }));
             setLoadNotice("");
             setLoadingPreferences(false);
           }
         })
-        .catch(() => { if (!controller.signal.aborted) { setLoadingPreferences(false); setLoadNotice("저장된 설정을 불러오지 못했어요. 지금 고른 내용은 유지되며, 다시 연결하거나 설정을 저장할 수 있어요."); } });
+        .catch(() => { if (!controller.signal.aborted) { setLoadingPreferences(false); setLoadNotice("저장된 설정을 불러오지 못했어요. 이 기기에는 저장할 수 있어요. 온라인에 저장하려면 다시 연결해 주세요."); } });
     }, 0);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [reload, requestHeaders]);
 
   const updatePreferences = (update: (current: ReaderPreferences) => ReaderPreferences) => {
     if (mutationLock.current) return;
-    edited.current += 1;
+    readingEdited.current = true;
     setPreferences(update);
     setNotice("");
   };
@@ -190,18 +193,24 @@ export function PreferenceCenter() {
     }
   };
   const save = async () => {
-    if (mutationLock.current) return;
+    if (mutationLock.current || loadingPreferences) return;
     setNoticeFor("saving");
     if (!preferences.categories.length) {
       setNotice("관심 분야를 한 개 이상 선택해 주세요.");
       return;
     }
     mutationLock.current = true;
-    edited.current += 1;
+    readingEdited.current = true;
     setSaving(true);
     const snapshot = normalizePreferences(preferences);
     const localSaved = storeLocally(preferenceKey, snapshot);
     try {
+      if (loadNotice && !consentEdited.current) {
+        setNotice(localSaved
+          ? "이 기기에만 저장했어요. 수신 동의 여부를 확인하려면 다시 연결한 뒤 설정을 저장해 주세요."
+          : storageUnavailable);
+        return;
+      }
       const response = await requestWithinDeadline((signal) => fetch(`${apiBase}/api/reader/preferences`, { method: "PUT", headers: requestHeaders(), body: JSON.stringify({ categories: snapshot.categories, digestSize: snapshot.digestSize, consent: snapshot.consent }), signal }), activeRequests.current);
       if (!response.ok) throw new Error("save failed");
       setLoadNotice("");
@@ -238,7 +247,6 @@ export function PreferenceCenter() {
     if (mutationLock.current) return;
     if (!window.confirm("아침결에 저장된 알림·설정·이용 기록을 모두 삭제할까요? 이 작업은 되돌릴 수 없습니다.")) return;
     mutationLock.current = true;
-    edited.current += 1;
     setNoticeFor("privacy");
     setNotice("");
     setPrivacyBusy(true);
@@ -264,6 +272,7 @@ export function PreferenceCenter() {
         Object.keys(window.sessionStorage).filter(key => key.startsWith("achim-gyeol-")).forEach(key => window.sessionStorage.removeItem(key));
       } catch { deviceCleared = false; }
       knownHeaders.current = null;
+      readingEdited.current = consentEdited.current = true;
       setPreferences(normalizePreferences(defaultReaderPreferences));
       setFeatureVotes([]);
       setInterestNotice("");
@@ -277,9 +286,16 @@ export function PreferenceCenter() {
     }
   };
 
-  function onRegistered() {
-    edited.current += 1;
-    setPreferences(current => ({ ...current, consent: true }));
+  function reloadPreferences() {
+    setLoadingPreferences(true);
+    setReload(value => value + 1);
+  }
+
+  function onSubscriptionChange(subscribed: boolean) {
+    // Unsubscribing one device only withdraws consent if it was the last one.
+    consentEdited.current = subscribed;
+    if (subscribed) setPreferences(current => ({ ...current, consent: true }));
+    else reloadPreferences();
   }
 
   function onPushBusy(value: boolean) {
@@ -292,21 +308,28 @@ export function PreferenceCenter() {
     <span>{notice}</span><button type="button" onClick={() => setNotice("")}>확인</button>
   </div>;
   const busy = !localReady || saving || privacyBusy || interestBusy || pushBusy;
+  const selectedCount = preferences.categories.length;
+  const allSelected = selectedCount === categories.length;
   return <div className={styles.page}>
     <h1>내 브리핑 설정</h1>
-    <PushControls disabled={busy} onBusy={onPushBusy} onRegistered={onRegistered} />
+    <PushControls disabled={busy} onBusy={onPushBusy} onSubscriptionChange={onSubscriptionChange} />
     {!loadingPreferences && loadNotice && <div className="preference-status" aria-live="polite">
       <p>{loadNotice}</p>
-      <button type="button" disabled={busy} onClick={() => {
-        setLoadingPreferences(true);
-        setReload(value => value + 1);
-      }}>다시 연결</button>
+      <button type="button" disabled={busy} onClick={reloadPreferences}>다시 연결</button>
     </div>}
     <section className={styles.reading} aria-label="읽기 설정">
       <div className={styles.options}>
         <PreferenceBlock title="관심 분야" description={loadingPreferences
           ? <span className="preference-status">저장된 설정을 확인하고 있어요. 먼저 고르셔도 괜찮아요.</span>
-          : "핵심 뉴스 3건은 그대로 두고, 그다음부터 관심 분야의 기사를 먼저 보여드려요."}>
+          : "핵심 뉴스 3건 다음에 선택한 분야가 먼저 나와요."}>
+          <div className={styles.selection}>
+            <span id="topic-selection" aria-live="polite">
+              {selectedCount ? selectedCount + "개 선택" : "관심 분야를 하나 이상 골라 주세요."}
+            </span>
+            <button type="button" disabled={busy} onClick={() => updatePreferences(current => ({
+              ...current, categories: allSelected ? [] : [...categories],
+            }))}>{allSelected ? "전체 해제" : "전체 선택"}</button>
+          </div>
           <div className="choice-grid">{categories.map(item => {
             const selected = preferences.categories.includes(item);
             return <button type="button" key={item} disabled={busy} aria-pressed={selected}
@@ -315,19 +338,39 @@ export function PreferenceCenter() {
             </button>;
           })}</div>
         </PreferenceBlock>
-        <PreferenceBlock title="읽을 분량" description="읽을 내용의 깊이를 골라 주세요. 모든 분량에서 원문을 열 수 있어요."><div className="digest-options">{(["compact", "standard", "deep"] as const).map((size) => <button type="button" key={size} disabled={busy} aria-pressed={preferences.digestSize === size} className={preferences.digestSize === size ? "active" : ""} onClick={() => updatePreferences((current) => ({ ...current, digestSize: size }))}><strong>{size === "compact" ? "빠르게" : size === "standard" ? "기본" : "깊게"}</strong><span>{size === "compact" ? "결론 중심" : size === "standard" ? "핵심 내용 포함" : "맥락까지 자세히"}</span></button>)}</div></PreferenceBlock>
+        <PreferenceBlock title="읽을 분량" description="어떤 분량을 골라도 원문을 열 수 있어요.">
+          <div className="digest-options">
+            {(["compact", "standard", "deep"] as const).map(size => (
+              <button type="button" key={size} disabled={busy} aria-pressed={preferences.digestSize === size}
+                className={preferences.digestSize === size ? "active" : ""}
+                onClick={() => updatePreferences(current => ({ ...current, digestSize: size }))}>
+                <strong>{size === "compact" ? "빠르게" : size === "standard" ? "기본" : "깊게"}</strong>
+                <span>{size === "compact" ? "결론 중심" : size === "standard" ? "핵심 내용 포함" : "맥락까지 자세히"}</span>
+              </button>
+            ))}
+          </div>
+        </PreferenceBlock>
       </div>
       <div className={"preference-summary " + styles.save}>
         <h2>선택한 설정</h2>
-        <p>관심 분야 {preferences.categories.length}개 · {preferences.digestSize === "compact" ? "빠르게" : preferences.digestSize === "standard" ? "기본" : "깊게"}</p>
+        <p>관심 분야 {selectedCount}개 · {preferences.digestSize === "compact" ? "빠르게" : preferences.digestSize === "standard" ? "기본" : "깊게"}</p>
         <label>
           <input type="checkbox" checked={preferences.consent} disabled={busy}
-            onChange={event => updatePreferences(current => ({ ...current, consent: event.target.checked }))} />
+            onChange={event => {
+              const consent = event.target.checked;
+              consentEdited.current = true;
+              setPreferences(current => ({ ...current, consent }));
+              setNotice("");
+            }} />
           <span><strong>브리핑 수신에 동의합니다</strong>
             <small>해제하고 저장하면 연결된 기기의 발송이 중단돼요. 다시 받으려면 기기에서 알림을 등록하세요.</small>
           </span>
         </label>
-        <button type="button" className="studio-primary" onClick={() => void save()} disabled={busy} aria-busy={saving}><Check size={15} /> {saving ? "저장 중…" : "설정 저장"}</button>
+        <button type="button" className="studio-primary" onClick={() => void save()}
+          disabled={busy || loadingPreferences || !selectedCount} aria-busy={saving}
+          aria-describedby={selectedCount ? undefined : "topic-selection"}>
+          <Check size={15} aria-hidden="true" /> {saving ? "저장 중…" : "설정 저장"}
+        </button>
         <button className={styles.reset} type="button" disabled={busy} onClick={() => {
           updatePreferences(current => ({ ...normalizePreferences(defaultReaderPreferences), consent: current.consent }));
           setNoticeFor("saving");

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowUpRight, BookOpen, ChevronDown, MessageCircleQuestion } from "lucide-react";
+import { ArrowUpRight, BookOpen, ChevronDown, CornerLeftUp, MessageCircleQuestion } from "lucide-react";
 import { earlierEditions, readerQuestion } from "@/lib/reading-context";
 import type { Story } from "@/lib/briefing";
 import { newsPhotoUrl, safeNewsUrl } from "@/lib/daily-letter";
@@ -147,8 +147,9 @@ export function linkedClaims(story: Story) {
   });
 }
 
-export function ClaimDetails({ story, claims, supplemental, label }: {
+export function ClaimDetails({ story, claims, supplemental, label, referenceIndexes }: {
   story: Story; claims: ReturnType<typeof linkedClaims>; supplemental: string[]; label: string;
+  referenceIndexes: readonly number[];
 }) {
   if (!claims.length && !supplemental.length) return null;
   return <details className={styles.evidence} open={showAdditionalFigures(story)}
@@ -159,7 +160,13 @@ export function ClaimDetails({ story, claims, supplemental, label }: {
       <ol>{claims.map(({ text, sources }, index) => <li id={"claim-" + index} tabIndex={-1} key={index}>
         <p>{text}</p>
         <div>{sources.map(({ href, name }, i) =>
-          <a key={i} href={href} target="_blank" rel="noopener noreferrer">{name}<ArrowUpRight size={15} aria-hidden="true" /></a>)}</div>
+          <a key={i} href={href} target="_blank" rel="noopener noreferrer">{name}<ArrowUpRight size={15} aria-hidden="true" /></a>)}
+          {referenceIndexes.includes(index) && <button type="button" className={styles.returnToText} onClick={() => {
+            const origin = document.getElementById("reference-" + index);
+            origin?.focus({ preventScroll: true });
+            origin?.scrollIntoView({ block: "center", behavior: "instant" });
+          }}><CornerLeftUp size={15} aria-hidden="true" />본문으로 돌아가기</button>}
+        </div>
       </li>)}</ol>
     </>}
     {supplemental.length > 0 && <section>

@@ -16,6 +16,18 @@ private fun NewsStory.holdHeadline() =
     verificationStatus in setOf(VerificationStatus.CONFLICTING, VerificationStatus.SINGLE_SOURCE) ||
         (hasLegacyFigureWarning() && title.any(Char::isDigit))
 
+internal fun NewsStory.usesClaimHeadline() = verificationStatus == VerificationStatus.DEVELOPING && holdHeadline()
+
+private val sentenceBoundary = Regex("""(?<=[.!?。！？])[\s\p{Z}]+""")
+
+// Corrections change the summary but keep the original evidence for the audit trail.
+// A substring may omit a new qualifier or even match the end of a different amount.
+internal fun NewsStory.currentClaims(corrected: Boolean): List<NewsClaim> {
+    if (!corrected) return claims
+    val current = summary.trim().split(sentenceBoundary).toSet()
+    return claims.filter { it.statement.isNotBlank() && it.statement.trim() in current }
+}
+
 private fun NewsClaim.indexes() = sourceIndexes.split(',').mapNotNull { it.trim().toIntOrNull() }.distinct()
 
 private fun NewsStory.independentIndexes(claim: NewsClaim) =
@@ -54,7 +66,7 @@ private val indirectStart = Regex("""^(?:양측|그들|이에|그는|이는|이�
 
 // A number in an old headline cannot be assumed safe. Reuse topic terms only
 // when they occur together in a single claim linked to independent reports.
-private fun NewsStory.legacyTopicTitle(): String? {
+private fun NewsStory.legacyTopicTitle(current: List<NewsClaim>): String? {
     val phrase = title.substringBefore('…').substringBefore("...")
     val actor = phrase.substringBefore(", ", "")
     val focus = phrase.substringAfter(", ").substringAfterLast(" 뒤 ").substringAfterLast(" 이후 ")
@@ -63,7 +75,7 @@ private fun NewsStory.legacyTopicTitle(): String? {
     if (words.isEmpty() || words.size > 5 || words.sumOf { it.length } < 4) return null
     val topic = words.joinToString(" ")
     val terms = words.flatMap { it.split('·') }
-    val statement = claims.firstOrNull { claim ->
+    val statement = current.firstOrNull { claim ->
         terms.all { it in claim.statement } && independentIndexes(claim).size >= 2
     }?.statement ?: return null
     val subject = if ("처리" in focus && "처리" in statement) "$topic 처리 여부" else "$topic 관련 보도"
@@ -75,24 +87,49 @@ private fun NewsStory.legacyTopicTitle(): String? {
     return "$subject · $label 확인 중".takeIf { it.length <= 300 }
 }
 
-internal fun NewsStory.publicTitle(): String {
+internal fun NewsStory.publicTitle(current: List<NewsClaim> = claims): String {
     if (!holdHeadline()) return title
-    if (verificationStatus == VerificationStatus.DEVELOPING && hasLegacyFigureWarning()) {
-        legacyTopicTitle()?.let { return it }
+    if (verificationStatus == VerificationStatus.DEVELOPING) {
+        legacyTopicTitle(current)?.let { return it }
+        // Removing just the number from a sentence can materially change its meaning.
+        current.firstOrNull {
+            it.statement.length in 1..300 &&
+                !indirectStart.containsMatchIn(it.statement) && citedIndexes(it).size >= 2
+        }?.let { return it.statement }
     }
-    // Choose an intact, separately sourced statement. Removing just the number
-    // from a sentence can materially change its meaning.
-    return claims.firstOrNull {
-        verificationStatus == VerificationStatus.DEVELOPING && it.statement.length in 1..300 &&
-            !indirectStart.containsMatchIn(it.statement) && citedIndexes(it).size >= 2
-    }?.statement ?: when (verificationStatus) {
+    return when (verificationStatus) {
         VerificationStatus.CONFLICTING -> "보도 내용이 엇갈리는 기사"
         VerificationStatus.SINGLE_SOURCE -> "한 곳에서만 보도한 기사"
         else -> "수치를 추가로 확인하는 기사"
     }
 }
 
-internal fun NewsStory.readerUncertainty(): String? {
+// The stored checks refer to the draft. The reader may see a different headline
+// or lead after review, so quote the figures once and keep any editor's note.
+private const val checkedField = """(?:제목|첫 문장|본문 \d+번째 문장|요약|쉬운 설명|배경|영향|다음 확인 사항)\([^()]+\)"""
+private val draftChecks = Regex("""(?:^| )((?:$checkedField, )*$checkedField)$""")
+private val figureList = Regex(""" · (?!(?:약|최대|최소|미만|초과)(?: |$))""")
+
+private fun readerFigureNote(note: String): String {
+    if (!note.endsWith(FIGURE_DETAIL_SUFFIX)) return note
+    val original = note.removeSuffix(FIGURE_DETAIL_SUFFIX)
+    val checks = draftChecks.find(original) ?: return note
+    val labels = checks.groupValues[1].split(", ").flatMap { field ->
+        field.substringAfter('(').dropLast(1).split(figureList)
+    }.distinct().joinToString(", ") { label ->
+        val amount = label.substringBefore(" · ")
+        val condition = label.substringAfter(" · ", "")
+        when (condition) {
+            "" -> "‘$amount’"
+            "약", "최대", "최소" -> "‘$condition $amount’"
+            else -> "‘$amount $condition’"
+        }
+    }
+    val detail = "두 매체의 기사 제목과 요약만으로는 ${labels}의 값과 조건을 모두 확인하지 못했습니다."
+    return listOf(original.take(checks.range.first), detail).filter(String::isNotBlank).joinToString(" ")
+}
+
+internal fun NewsStory.readerUncertainty(current: List<NewsClaim> = claims): String? {
     val note = uncertainty.orEmpty().trim()
     if (hasLegacyFigureWarning()) {
         val candidates = sequenceOf(title, oneLineSummary, summary, backgroundContext, plainExplanation, whyItMatters, whatToWatch)
@@ -103,15 +140,20 @@ internal fun NewsStory.readerUncertainty(): String? {
             "$subject 표현을 다시 대조해야 합니다. 당시 두 출처에서 값·단위·범위를 모두 확인하지 못했고, 어느 항목인지 개별 기록은 남아 있지 않습니다.",
         ).filter(String::isNotBlank).joinToString(" ")
     }
-    if (note.isNotBlank()) return note
+    if (note.isNotBlank()) return readerFigureNote(note)
     return when (verificationStatus) {
         VerificationStatus.VERIFIED -> null
         VerificationStatus.CONFLICTING -> "출처별 설명이 달라 확정하기 어렵습니다. 각 보도의 원문을 비교해 주세요."
         VerificationStatus.SINGLE_SOURCE -> "한 곳의 보도만 있어 다른 출처에서 같은 내용을 확인하지 못했습니다."
         VerificationStatus.DEVELOPING -> {
-            val unsupported = claims.firstOrNull { citedIndexes(it).size < 2 }
-            if (unsupported != null) "‘${unsupported.statement}’ 문장에 연결된 독립 근거가 두 곳보다 적습니다."
-            else "이 기사에 연결된 보도만으로는 검증 완료 기준을 충족하지 못했습니다. 문장별 근거를 확인해 주세요."
+            val unsupported = current.firstOrNull { citedIndexes(it).size < 2 }
+            val cited = current.flatMap { citedIndexes(it) }.distinct().map(sources::get)
+            when {
+                unsupported != null -> "‘${unsupported.statement}’ 문장에 연결된 독립 근거가 두 곳보다 적습니다."
+                cited.size == 2 && cited.none { it.primarySource } ->
+                    "두 매체가 보도한 내용이며 본문에 직접 인용한 1차 자료는 없습니다."
+                else -> "기사 내용을 추가로 확인하고 있습니다. 문장별 근거와 원문을 함께 살펴보세요."
+            }
         }
     }
 }
