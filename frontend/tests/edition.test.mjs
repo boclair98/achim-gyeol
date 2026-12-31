@@ -12,7 +12,9 @@ test("공유 카드는 현재 제호의 실제 PNG를 사용하고 각 화면의
   assert.equal(png.toString("ascii", 1, 4), "PNG");
   assert.equal(png.readUInt32BE(16), socialCard.width);
   assert.equal(png.readUInt32BE(20), socialCard.height);
-  assert.match(socialCard.url, /\/og-morning\.png$/);
+  const card = new URL(socialCard.url);
+  assert.match(card.pathname, /\/og-morning\.png$/);
+  assert.ok(card.searchParams.get("v"), "기존 공유 카드 캐시와 구분할 주소가 필요합니다.");
   for (const [title, route] of [["지난 뉴스", "/archive/"], ["전체 뉴스", "/briefing/"], ["받은 뉴스", "/briefing/delivery/"]]) {
     const metadata = pageMetadata(title, "아침결", route);
     assert.equal(metadata.openGraph.title, title + " | 아침결");

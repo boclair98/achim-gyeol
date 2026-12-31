@@ -118,7 +118,7 @@ test("홈 화면에 추가할 아이콘의 실제 크기와 설치 정보가 일
     expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([size, size]);
   }
   const html = await (await request.get("/")).text();
-  expect(html).toMatch(/rel="apple-touch-icon"[^>]*href="[^"]+\.png"/);
+  expect(html).toMatch(/rel="apple-touch-icon"[^>]*href="[^"]+\.png\?v=\w+"/);
 });
 
 test("PWA manifest and service worker assets are deployable", async ({ request }) => {
@@ -127,9 +127,13 @@ test("PWA manifest and service worker assets are deployable", async ({ request }
   await expect((await request.get("/mail-icon.svg")).status()).toBe(200);
 });
 
-test("browser tab uses the branded mail icon", async ({ page }) => {
+test("브라우저 탭과 제호는 같은 버전의 일출 아이콘을 쓴다", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", /mail-icon\.svg$/);
+  const icon = page.locator('link[rel="icon"]');
+  await expect(icon).toHaveAttribute("href", /mail-icon\.svg\?v=\w+$/);
+  const mark = page.getByRole("link", { name: "아침결 홈" }).locator("img");
+  await expect(mark).toHaveAttribute("src", (await icon.getAttribute("href"))!);
+  await expect(page.locator(".morning-horizon")).toHaveAttribute("src", /received-horizon\.svg\?v=\w+$/);
 });
 
 test("news reader shows an available article image and accessible context", async ({ page }) => {

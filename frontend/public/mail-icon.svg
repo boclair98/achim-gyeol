@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="아침결 메일 아이콘">
-  <rect x="24" y="24" width="464" height="464" rx="124" fill="#0f7a55"/>
-  <circle cx="256" cy="174" r="74" fill="#ffd166"/>
-  <path d="M256 82v34M164 120l24 24M348 120l-24 24" fill="none" stroke="#fff4c7" stroke-width="22" stroke-linecap="round"/>
-  <rect x="92" y="180" width="328" height="236" rx="48" fill="#ffffff"/>
-  <path d="M112 214l144 112 144-112" fill="#e7f7f0" stroke="#0f7a55" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M112 390l104-94M400 390l-104-94" fill="none" stroke="#8fd8ba" stroke-width="20" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" role="img" aria-label="아침결" fill="none">
+  <rect x="1" y="1" width="38" height="38" rx="12" fill="#075744"/>
+  <circle cx="19" cy="19" r="8" fill="#ffcc63"/>
+  <path d="M5 22Q12 18 20 21T35 20V30H5Z" fill="#075744"/>
+  <path d="M6 22Q12 19 20 22T34 21M9 27Q15 25 20 27T31 27" stroke="#edfff4" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M15 31Q19 30 23 32" stroke="#69d7b2" stroke-width="2" stroke-linecap="round"/>
+  <path d="M30 4Q30.8 10 36 10Q30.8 10.6 30 16Q29.2 10.6 24 10Q29.2 10 30 4" fill="#fff2b3"/>
 </svg>

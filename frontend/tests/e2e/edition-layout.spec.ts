@@ -168,7 +168,44 @@ test("홈의 첫 제목은 작은 사진에 밀리지 않고 전체 뉴스에 �
   expect((await first.locator("img").boundingBox())!.width).toBeGreaterThanOrEqual((await title.boundingBox())!.width - 1);
 });
 
+test("연말의 긴 알림 시각과 보조 메뉴를 좁은 화면에서 확대해도 가리지 않는다", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-31T11:00:00+09:00"));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 320, height: 720 });
+  await load(page, "/");
+  await expect(page.getByRole("heading", { name: titles[0] })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const brand = page.getByRole("link", { name: "아침결 홈" });
+  const tracking = await brand.evaluate(link => {
+    const style = getComputedStyle(link);
+    return (parseFloat(style.letterSpacing) || 0) / parseFloat(style.fontSize);
+  });
+  expect.soft(tracking).toBeGreaterThanOrEqual(-.031);
+  await expect(page.locator(".issue-slot")).toContainText("2027년 1월 1일");
+  await page.addStyleTag({ content: "html { font-size: 150% }" });
+  await page.getByText("지난 기사도 찾을 수 있나요?", { exact: true }).click();
+  await expect(page.getByRole("link", { name: "지난 뉴스 검색" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  expect(await page.evaluate(() => document.getAnimations().filter(a => a.playState === "running").length)).toBe(0);
+});
+
 for (const path of ["/briefing/", "/briefing/delivery/"]) {
+  test(path + " 작은 한글 제목은 자간을 좁히지 않고 브라우저 기본 글자 크기에 맞춘다", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await load(page, path + "?date=" + issue);
+    await page.getByRole("button", { name: "제목만 보기" }).click();
+    const title = page.getByText(titles[1], { exact: true });
+    await expect(title).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const size = () => title.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    const initial = await size();
+    expect.soft(await title.evaluate(el => getComputedStyle(el).letterSpacing)).toMatch(/^(normal|0px)$/);
+    await page.addStyleTag({ content: "html { font-size: 125% }" });
+    expect.soft(await size()).toBeGreaterThanOrEqual(initial * 1.24);
+    await expect(title).toHaveText(titles[1]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  });
+
   test(path + " 제목만 보기에서 주의 표시와 검색, 기사 복귀, 기기 선택을 유지한다", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 800 });
     await load(page, path + "?date=" + issue);

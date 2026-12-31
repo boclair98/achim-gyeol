@@ -7,6 +7,7 @@ import { confirmationLabel, defaultEditionView, editionPageSize, editionSourceCo
 import { coverageDate, editionReadingTime, formatIssueDate, storyHref, type ReaderMode } from "@/lib/edition";
 import { composeFullArticle } from "@/lib/received-reading";
 import { articleImage, storyAngle } from "./StoryNotes";
+import { MorningHorizon } from "./MorningArt";
 import styles from "./ReceivedBriefing.module.css";
 import tools from "./DailyBriefingLetter.module.css";
 
@@ -63,6 +64,7 @@ export function NewsEditionIndex({ briefing, mode, view, matches, coreIds, perso
   return <section id={contentsId(mode)} tabIndex={-1} className={styles.contents}
     aria-label={view.category ? view.category + " 기사" : "전체 기사"}>
     <header className={styles.intro}>
+      <MorningHorizon />
       <div className={styles.editionEyebrow}>
         {showLatest && <span>최근 발행</span>}
         <time dateTime={briefingDate}>{date}{!showLatest && briefing.productionReady && " 발행"}</time>

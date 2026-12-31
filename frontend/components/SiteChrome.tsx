@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowUpRight, Bell, Mail } from "lucide-react";
+import { ArrowUpRight, Bell } from "lucide-react";
+import { MorningMark } from "./MorningArt";
 import { useNotificationStatus } from "@/lib/notification-status";
 
 export function NotificationLink({ className }: { className?: string }) {
@@ -19,7 +20,7 @@ export function SiteHeader({ context }: { context?: string }) {
   return (
     <header className="site-header">
       <Link className="site-brand" href="/" prefetch={false} aria-label="아침결 홈">
-        <i aria-hidden="true"><Mail size={18} strokeWidth={2.2}/></i>
+        <MorningMark />
         <strong>아침결</strong>
       </Link>
       <nav aria-label="주요 메뉴">
@@ -37,7 +38,7 @@ export function SiteFooter() {
   return (
     <footer className="enterprise-footer">
       <div>
-        <strong>아침결</strong>
+        <strong><MorningMark />아침결</strong>
         <p>평일 아침, 주요 뉴스와 근거를 함께 전합니다.</p>
       </div>
       <nav aria-label="정책 문서">

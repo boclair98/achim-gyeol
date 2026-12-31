@@ -97,9 +97,17 @@ private const val amount = """\d+(?:,\d{3})*(?:\.\d+)?"""
 // A multiplier may be followed by a particle or a qualifier. Avoid treating
 // the first syllable of 배송지 as a unit, or confusing a ratio with 배럴.
 internal const val multiplierUnit = """배(?=$|[^\p{L}\p{N}]|가|나|는|다|도|로|를|만큼|씩|에|의|이|인|였|입|까지|미만|초과|정도|내외|안팎|넘)"""
+private const val quantity = """[+−-]?$amount(?:\s*[조억만천백십](?:\s*$amount)?)*"""
+private const val figureUnit = """%\s*[pP]|%\s*포인트|퍼센트\s*포인트|%|퍼센트|포인트|점|달러|유로|위안|엔|원|명|가구|건|곳|개월|개국|개사|개교|개|대|표|시간|년|세대|세|살|월|일(?!본)|주일|회|톤|배럴|$multiplierUnit"""
 private val numericFigure = Regex(
-    """(?<![A-Za-z\p{N}.,+−-])([+−-]?$amount(?:\s*[조억만천백십](?:\s*$amount)?)*)(여?)\s*(%\s*[pP]|%\s*포인트|퍼센트\s*포인트|%|퍼센트|포인트|점|달러|유로|위안|엔|원|명|가구|건|곳|개월|개국|개사|개교|개|대|표|시간|년|세대|세|살|월|일(?!본)|주일|회|톤|배럴|$multiplierUnit)(?![A-Za-z0-9])""",
+    // A comma can separate a subject from an amount, but never start inside 3,746.
+    """(?<![A-Za-z\p{N}.+−-])(?<!\d,)(?:($quantity)\s*($figureUnit)?\s*[~∼]\s*)?""" +
+        """($quantity)(여?)\s*($figureUnit)(?![A-Za-z0-9])""",
 )
+private val decimalPart = Regex(amount)
+private fun rangeEndpoint(text: String) = decimalPart.replace(text.filterNot(Char::isWhitespace).replace('−', '-')) {
+    it.value.replace(",", "").toBigDecimal().stripTrailingZeros().toPlainString()
+}
 private val amountPart = Regex("""$amount|[천백십조억만]""")
 private val magnitude = mapOf(
     "조" to BigDecimal("1000000000000"),
@@ -159,6 +167,7 @@ private data class Figure(
     val unit: String,
     val qualifiers: Set<AmountQualifier>,
     val indexName: String? = null,
+    val interval: String? = null,
 )
 
 // An index level (e.g. 소비자심리지수 102.0) is often written without a suffix.
@@ -195,7 +204,7 @@ private fun calendarFigures(text: String) = buildSet {
 private fun figures(text: String): Set<Figure> {
     val normalized = Normalizer.normalize(text, Normalizer.Form.NFKC).replace(compactDateBoundary, " ")
     return calendarFigures(normalized) + indexFigures(normalized) + numericFigure.findAll(normalized).mapNotNull { match ->
-        val (amountText, approximate, rawUnit) = match.destructured
+        val (start, startUnit, amountText, approximate, rawUnit) = match.destructured
         val unit = when (val compact = rawUnit.replace(" ", "").lowercase(Locale.ROOT)) {
             "%", "퍼센트" -> "%"
             "%p", "%포인트", "퍼센트포인트" -> "%p"
@@ -227,8 +236,13 @@ private fun figures(text: String): Set<Figure> {
                 after = after.substring(word.range.last + 1)
             }
         }
+        // A range is one assertion. Preserve shared Korean scales such as 3~4억원.
+        val interval = if (start.isEmpty()) null else {
+            val prefixUnit = if (startUnit == rawUnit && amountText.none(Char::isLetter)) "" else startUnit
+            rangeEndpoint(start) + prefixUnit + "~" + rangeEndpoint(amountText) + unit
+        }
         // Unknown unit sequences can only corroborate their literal form, never a partial number.
-        Figure(signed.stripTrailingZeros(), if (absolute == null) "$amountText$unit" else unit, qualifiers)
+        Figure(signed.stripTrailingZeros(), if (absolute == null) "$amountText$unit" else unit, qualifiers, interval = interval)
     }.toSet()
 }
 
@@ -310,7 +324,7 @@ internal class FigureEvidence(
 
 private fun Figure.label(): String {
     val raw = value.toPlainString()
-    val amount = when (unit) {
+    val amount = interval ?: when (unit) {
         "지수" -> "$indexName $raw"
         "월일" -> "${raw.dropLast(2)}월 ${raw.takeLast(2)}일"
         "년월" -> "${raw.dropLast(2)}년 ${raw.takeLast(2)}월"

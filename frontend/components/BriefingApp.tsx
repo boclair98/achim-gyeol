@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ArrowRight, ChevronRight, Clock3 } from "lucide-react";
 import { SiteFooter, SiteHeader, NotificationLink } from "@/components/SiteChrome";
+import { MorningHorizon } from "./MorningArt";
 import { ReportIssue } from "@/components/ReportIssue";
 import type { Briefing, Story } from "@/lib/briefing";
 import { confirmationLabel, editionSourceCount, newsPhotoUrl, savedTimeLabel, validEditionDate } from "@/lib/daily-letter";
@@ -73,12 +74,12 @@ export function BriefingApp() {
     <a className="morning-skip" href="#archive">주요 뉴스로 건너뛰기</a>
     <SiteHeader />
     <main>
-      <div className="issue-mast" id="top" style={{ "--morning-horizon": "url(" + base + "/received-horizon.svg)" } as CSSProperties}>
+      <div className="issue-mast" id="top">
         <div>
           <h1>{date ? <><time dateTime={date}>{formatIssueDate(date)}</time><small>발행</small></> : loading ? "아침결 뉴스를 불러오는 중" : "최근 발행 뉴스"}</h1>
           <p className="issue-coverage">{date && coverage && <time dateTime={coverage}>
             {coverage.slice(0, 4) === date.slice(0, 4) ? formatIssueDate(coverage).slice(6, -4) : formatIssueDate(coverage).slice(0, -4)} 보도 기준
-          </time>}</p>
+          </time>}<MorningHorizon /></p>
           <p className="issue-slot">다음 알림 <strong>{now ? nextAlertLabel(now) : "평일 오전 7시 30분"}</strong> <span>한국 시간</span></p>
         </div>
       </div>
@@ -100,7 +101,7 @@ export function BriefingApp() {
               <Link className="all-news-link" prefetch={false} href={"/briefing/?date=" + date}>
                 전체 뉴스 읽기 <span>{edition.stories.length}건</span>
                 {duration && <span className="issue-duration"><Clock3 size={15} aria-hidden="true" />{duration}</span>}
-                <ArrowRight size={18} aria-hidden="true"/>
+                <ArrowRight size={20} aria-hidden="true"/>
               </Link>
             </>
             : invalid ? <div className="issue-problem" role="alert">
@@ -121,6 +122,17 @@ export function BriefingApp() {
             </div>}
       </section>
       <section id="how-it-works" className="morning-reminder">
+        <svg className="reminder-bell" aria-hidden="true" viewBox="0 0 72 64" fill="none">
+          <circle cx="32" cy="34" r="28" fill="#d7f2e6" />
+          <g transform="rotate(-14 32 34)" stroke="#114c3b" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="32" cy="48" r="5" fill="#fff" />
+            <circle cx="32" cy="17" r="3.5" fill="#ffda83" />
+            <path d="M14 45C24 34 14 20 32 20S40 34 50 45Z" fill="#ffca5b" />
+            <path d="M24 33Q24 27 29 26" stroke="white" />
+            <path d="M49 22Q53 26 53 31M12 31Q12 26 16 22" />
+          </g>
+          <path fill="#e29620" d="M56 0Q57 10 66 11Q57 12 56 22Q55 12 46 11Q55 10 56 0M66 19Q67 24 72 25Q67 26 66 31Q65 26 60 25Q65 24 66 19" />
+        </svg>
         <div>
           <h2>평일 아침 7시 30분 알림</h2>
           <p>알림을 누르면 그날의 전체 뉴스가 열려요. 주말에는 쉬어요.</p>

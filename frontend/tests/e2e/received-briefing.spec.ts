@@ -50,29 +50,30 @@ test("received news shares the homepage type and green-neutral brand system", as
   await mockEdition(page, edition(2));
   await page.goto(recipient);
   const surface = page.locator("main");
-  await expect(page.getByRole("link", { name: "아침결 홈" })).toBeVisible();
+  const home = page.getByRole("link", { name: "아침결 홈" });
+  await expect(home).toHaveText("아침결");
+  const mark = home.locator("img");
+  await expect(mark).toBeVisible();
+  await expect(mark).toHaveAttribute("src", (await page.locator('link[rel="icon"]').getAttribute("href"))!);
+  await mark.evaluate(img => (img as HTMLImageElement).decode());
+  await expect(home).toHaveCSS("color", "rgb(11, 61, 46)");
   const theme = await surface.evaluate(element => {
     const styles = getComputedStyle(element);
-    const mark = element.querySelector("header a i");
     return {
       font: styles.fontFamily,
       background: styles.backgroundColor,
       ink: styles.color,
       action: styles.getPropertyValue("--action").trim(),
-      brand: mark ? getComputedStyle(mark).backgroundColor : "",
-      logo: element.querySelector("header a")?.textContent?.trim(),
     };
   });
   expect(theme.font).toMatch(/suit/i);
   expect(theme.background).toBe("rgb(255, 255, 255)");
   expect(theme.ink).toBe("rgb(23, 35, 29)");
   expect(theme.action).toBe("#0b3d2e");
-  expect(theme.brand).toBe("rgb(10, 116, 86)");
-  expect(theme.logo).toBe("아침결");
   await page.locator("#received-story-700").click();
   await expect(page.locator("#news-700")).toBeFocused();
   await expect(page.locator("#news-700")).toHaveCSS("font-family", /suit/i);
-  await expect(page.locator("[data-article-body] p").first()).toHaveCSS("color", "rgb(23, 31, 43)");
+  await expect(page.locator("[data-article-body] p").first()).toHaveCSS("color", "rgb(18, 44, 39)");
 });
 
 test("received edition shows titles in order without repeating notification snippets", async ({ page }) => {

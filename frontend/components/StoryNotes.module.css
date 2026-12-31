@@ -6,7 +6,7 @@
   color: var(--prose, var(--ink));
 }
 .kicker { color: var(--accent, var(--action)); font-size: 14px; font-weight: 600; }
-.followup h2 { text-wrap: balance; margin: 5px 0 12px; color: var(--title); font-size: 1.2em; line-height: 1.4; letter-spacing: -.025em; font-weight: 700; }
+.followup h2 { text-wrap: balance; margin: 8px 0 12px; color: var(--title); font-size: 1.2em; line-height: 1.4; letter-spacing: var(--dawn-heading-spacing); font-weight: 700; }
 .followup p { margin: 0; text-wrap: pretty; }
 .followup p + p { margin-top: 16px; }
 .references { display: flex; flex-wrap: wrap; gap: 0 18px; margin-top: 7px; }
@@ -21,8 +21,8 @@
 .guide {
   container-type: inline-size;
   padding: clamp(15px, 3vw, 22px);
-  background: var(--wash);
-  border-radius: 16px;
+  background: var(--dawn-wash);
+  border-radius: 12px;
 }
 .guide:has(.example) { padding: 0; background: none; }
 .guide div + div { margin-top: 22px; padding-top: 20px; border-top: 1px solid #dce4ea; }
@@ -65,7 +65,7 @@
   color: var(--action);
   font-size: 1.08em;
   line-height: 1.45;
-  letter-spacing: -.025em;
+  letter-spacing: 0;
   font-weight: 700;
 }
 .guide svg, .evidence svg { flex: none; color: var(--accent, var(--action)); }
@@ -83,19 +83,20 @@
   text-decoration-color: #64b798;
 }
 .guide a:hover, .evidence a:hover, .references a:hover { text-decoration-color: currentColor; }
-.evidence { border-block: 1px solid var(--achim-border); }
+.evidence { border-block: 1px solid var(--dawn-rule); }
 .evidence > summary {
   display: flex;
   min-height: 52px;
   align-items: center;
   justify-content: space-between;
   color: var(--action);
-  font-size: 16px;
+  font-size: 1.0625rem;
   font-weight: 700;
   cursor: pointer;
   list-style: none;
 }
 .evidence summary::-webkit-details-marker { display: none; }
+.evidence summary svg { width: 28px; height: 28px; padding: 5px; background: var(--achim-brand-soft); border-radius: 50%; }
 .evidence[open] summary svg { transform: rotate(180deg); }
 .evidence .caption { font-size: 15px; color: var(--muted); margin-bottom: 12px; }
 .evidence ol { margin: 0; padding-left: 1.4em; list-style-type: decimal; }

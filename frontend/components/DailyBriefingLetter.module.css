@@ -8,7 +8,7 @@
   background: var(--action);
 }
 .skip:not(:focus) { transform: translateY(-150%); }
-.coverage { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.coverage { flex-basis: 100%; margin: 0; color: var(--muted); font-size: .875rem; line-height: 1.5; }
 p.coverage { margin: 12px 0; }
 .filters, .dateForm, .storyActions, .categories, .interest > div {
   display: flex;
@@ -35,9 +35,9 @@ p.coverage { margin: 12px 0; }
   cursor: pointer;
 }
 .layout:is(:hover, [aria-pressed="true"]) { border-color: var(--accent); }
-.layout[aria-pressed="true"] { background: var(--soft); font-weight: 700; }
+.layout[aria-pressed="true"] { background: var(--brand-soft); color: var(--accent); font-weight: 700; }
 .filters > label { margin-left: auto; }
-.filters > label select { border-color: transparent; background: var(--wash); }
+.filters > label select { border-color: var(--rule); background: var(--wash); }
 .search {
   display: flex;
   align-items: center;
@@ -47,10 +47,11 @@ p.coverage { margin: 12px 0; }
   padding-left: 12px;
   color: var(--muted);
   background: var(--wash);
-  border-radius: 8px;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px var(--rule);
 }
-.search:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
-.search svg { flex: none; }
+.search:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; background: var(--paper); }
+.search svg { flex: none; color: var(--accent); }
 .search input {
   flex: 1;
   min-width: 0;
@@ -86,11 +87,12 @@ p.coverage { margin: 12px 0; }
 .categories { flex-basis: 100%; gap: 0 6px; }
 .categories button { padding: 4px 6px; color: var(--muted); }
 .categories button span { font-weight: 400; font-size: 14px; }
-.categories button[aria-pressed="true"] { color: var(--action); box-shadow: inset 0 -2px var(--accent); font-weight: 700; }
+.categories button[aria-pressed="true"] { color: var(--action); box-shadow: inset 0 -3px var(--accent); font-weight: 700; }
+.categories button[aria-pressed="true"] span { font-weight: 700; color: var(--accent); }
 .result { display: flex; flex-wrap: wrap; gap: 0 16px; align-items: center; color: var(--muted); font-size: 14px; }
 .result h2 { margin: 10px 0; font-size: 17px; color: var(--title); }
 .result span:not(:empty) { padding-block: 9px; }
-.core { color: var(--action); }
+.core { color: var(--action); background: linear-gradient(transparent 56%, #ffe6a6 56%); }
 .empty { padding: 36px 0; }
 .empty h2 { font-size: 21px; margin: 0; }
 .empty p { margin: 8px 0 16px; color: var(--muted); }
@@ -98,9 +100,10 @@ p.coverage { margin: 12px 0; }
 .dateForm { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--rule); font-weight: 600; }
 .dateForm input { min-width: 0; min-height: 44px; max-width: 100%; border: 1px solid #758980; border-radius: 6px; color: var(--title); padding: 6px 10px; font: inherit; }
 .dateForm button, .interest button { border: 1px solid #758980; border-radius: 6px; }
-.storyActions { padding-block: 12px; border-top: 1px solid var(--rule); }
-.storyActions > button { gap: 8px; border: 1px solid #758980; border-radius: 6px; padding: 8px 14px; }
-.interest { margin-block: 12px; }
+.storyActions { padding-block: 16px; border-top: 1px solid var(--rule); }
+.storyActions > button, .interest button { gap: 8px; border: 1px solid #8eaea0; border-radius: 10px; padding: 8px 14px; }
+.storyActions > button:hover, .interest button:hover { background: var(--wash); }
+.interest { margin-block: 16px; }
 .interest h3 { font-size: 17px; margin: 0 0 12px; }
 .interest p { color: var(--muted); margin: 8px 0; font-size: 14px; }
 .interest button[aria-pressed="true"] { background: var(--action); color: #fff; font-weight: 700; }

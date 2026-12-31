@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Bell, CalendarDays, Mail, RefreshCw, Share2, ThumbsDown, ThumbsUp } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Bell, CalendarDays, RefreshCw, Share2, ThumbsDown, ThumbsUp } from "lucide-react";
+import { MorningMark } from "./MorningArt";
 import type { Briefing, Story, StoryInterest } from "@/lib/briefing";
 import { confirmationLabel, defaultEditionView, editionPageSize, filterEditionStories, fragmentStoryId, koreaToday, readingOrder, readingSettings, safeNewsUrl, savedTimeLabel, validEditionDate, type EditionView } from "@/lib/daily-letter";
 import { ArticleBody, prepareArticle, showReference } from "./ArticleBody";
@@ -56,12 +57,12 @@ export function ReceivedBriefing({ mode = "delivery" }: { mode?: ReaderMode }) {
       }}>뉴스 본문으로 바로가기</a>
       <header className={styles.masthead}>
         <Link href="/" className={styles.brand} aria-label="아침결 홈" prefetch={false}>
-          <i className={styles.brandMark} aria-hidden="true"><Mail size={15} strokeWidth={2.4} /></i>
+          <MorningMark />
           <span>아침결</span>
         </Link>
         <nav className={styles.mastheadLinks} aria-label="브리핑 바로가기">
           <Link href="/archive" prefetch={false}><CalendarDays size={16} aria-hidden="true" />지난 뉴스</Link>
-          <Link href="/preferences/#notifications" prefetch={false}><Bell size={16} aria-hidden="true" />{settings}</Link>
+          <Link className="site-context" href="/preferences/#notifications" prefetch={false}><Bell size={16} aria-hidden="true" />{settings}</Link>
         </nav>
       </header>
       <div id="reader-content" className={styles.readerContent} tabIndex={-1}>
@@ -90,7 +91,7 @@ export function ReceivedBriefing({ mode = "delivery" }: { mode?: ReaderMode }) {
         <button type="submit">읽기</button>
       </form>}
       <footer className={styles.sheetFooter}>
-        <Link href="/" prefetch={false}>홈으로</Link>
+        <Link href="/" prefetch={false}><MorningMark />홈으로</Link>
         <nav aria-label="뉴스레터 안내">
           <Link href="/trust" prefetch={false}>서비스 원칙</Link>
           <Link href="/privacy" prefetch={false}>개인정보처리방침</Link>

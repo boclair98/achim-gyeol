@@ -11,7 +11,7 @@ export function PwaRegister() {
     if ("serviceWorker" in navigator) {
       // Leave the update lifecycle to the browser. Never reload in the
       // middle of a report or settings edit on controllerchange.
-      navigator.serviceWorker.register(`${basePath}/sw.js?v=18`, { updateViaCache: "none" })
+      navigator.serviceWorker.register(`${basePath}/sw.js?v=19`, { updateViaCache: "none" })
         .catch(() => undefined);
     }
     const donationSelectors = [

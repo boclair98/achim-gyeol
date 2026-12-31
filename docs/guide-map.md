@@ -2,6 +2,19 @@
 
 [작업 규칙](../AGENTS.md) → [화면 기준](../design.md) → [기능별 합격 기준](../FEATURES.md) → [검증·배포·복구](../DEPLOY.md)
 
+## 2026년 12월 31일 · 새해 지면
+
+바이브 코딩 가이드의 일곱 분야 944개 문서와 루트 안내 두 개에서 관련 규칙을 검색했다. 아래 경로는 가이드 모음 기준이며, 원문과 검색 색인은 배포물에 포함하지 않는다.
+
+| 참고한 문서 | 아침결 적용 지점 |
+| --- | --- |
+| `01-design-ui/hangul-typography/SKILL.md`, `wensity-typography/SKILL.md` | [제목·메타](../frontend/components/ReceivedBriefing.module.css), [한글 본문](../frontend/components/ArticleBody.module.css)에서 실제 굵기, 자간, 행간, 어절 보호와 확대를 확인한다. |
+| `01-design-ui/design-spacing-rhythm/references-layout-and-type.md`, `references-responsive-accessibility.md`, `refactoring-ui/SKILL.md` | [첫 지면](../frontend/app/landing.css), [목차](../frontend/components/ArticleNavigation.module.css)와 하단 안내에서 간격, 터치 영역, 선택 상태를 다듬는다. |
+| `01-design-ui/design-web-interface-guidelines/AGENTS.md`, `02-frontend/progressive-web-app/SKILL.md` | [공통 제호](../frontend/app/chrome.css)의 동작 줄이기와 [저장본 검증](../frontend/tests/offline.test.mjs)을 함께 확인한다. |
+| `06-testing-quality/playwright-expert/SKILL.md`, `04-infra-devops/deploy-readiness/SKILL.md` | [화면 회귀 검사](../frontend/tests/e2e/edition-layout.spec.ts), [실제 발행본 대조와 이전 배포 확인](../DEPLOY.md)을 적용한다. |
+
+## 이전 발송 목록
+
 12월 20~21일의 바이브 코딩 자료 19종 발송 목록과 별도 한글 타이포 안내를 검토했다. 1~16번은 발송 목록에서 파일명만 확인했다. 해당 행은 아침결에서 그 주제를 다루는 방법이다. 17~19번은 전달 기록의 고정 커밋에서 원문도 확인했다. 아래에 연결한 프로젝트 문서와 검사에 적용한 범위를 기록했다. 외부 스킬을 자동 실행하거나 메일 원문을 저장하지 않는다.
 
 ## 발송 목록과 적용 위치

@@ -24,6 +24,34 @@ class EditorialEvidenceTest {
     private val published = OffsetDateTime.parse("2026-11-05T18:20:00+09:00")
 
     @Test
+    fun `쉼표 뒤에 붙인 금액도 확인하되 천 단위와 소수의 뒷부분은 별도 수치로 세지 않는다`() {
+        val title = "금융위,3,746억원 과징금 확정"
+        assertThat(headlineFiguresAreCited(title, sequenceOf("종전 추정액은 2조원이었다."))).isFalse()
+        assertThat(headlineFiguresAreCited(title, sequenceOf("과징금은 3746억 원이다."))).isTrue()
+        assertThat(headlineFiguresAreCited("746억원 확정", sequenceOf(title))).isFalse()
+        assertThat(headlineFiguresAreCited("성장률 5%", sequenceOf("성장률 2.5%"))).isFalse()
+    }
+
+    @Test
+    fun `배수 범위는 두 끝값이 함께 일치해야 하며 단일 값과 구분한다`() {
+        val title = "감염 위험 3~4배 증가"
+        assertThat(headlineFiguresAreCited(title, sequenceOf("위험이 4배 늘었다."))).isFalse()
+        assertThat(headlineFiguresAreCited("위험 4배 증가", sequenceOf(title))).isFalse()
+        assertThat(headlineFiguresAreCited(title, sequenceOf("위험 2~4배 증가"))).isFalse()
+        assertThat(headlineFiguresAreCited(title, sequenceOf("위험 3.0 ∼ 4배 증가"))).isTrue()
+        assertThat(headlineFiguresAreCited(title, sequenceOf("위험 3배~4배 증가"))).isTrue()
+        assertThat(headlineFiguresAreCited(title, sequenceOf("위험 약 3~4배 증가"))).isFalse()
+        assertThat(headlineFiguresAreCited("지원금 3~4만원", sequenceOf("지원금 3원~4만원"))).isFalse()
+        val fact = CitedFact(title, listOf(0, 1))
+        val evidence = FigureEvidence(listOf(fact), listOf(
+            article("https://a.example/a", title),
+            article("https://b.example/b", "위험 4배 증가"),
+        ))
+        assertThat(evidence.matchingIndexes(fact)).containsExactly(0)
+        assertThat(evidence.reviewDetails(listOf("제목" to title))).contains("3~4배")
+    }
+
+    @Test
     fun `날짜와 금액이 따로 두 번씩 보여도 두 보도가 한 문장의 조건을 모두 담아야 한다`() {
         val claim = CitedFact("28일 환율은 1,340원이었다.", listOf(0, 1, 2))
         val reports = listOf(
