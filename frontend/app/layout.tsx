@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import { PwaRegister } from "@/components/PwaRegister";
-import { socialCard } from "@/lib/page-metadata";
+import { mastheadAsset, socialCard } from "@/lib/page-metadata";
 
 import "./globals.css";
 import "./chrome.css";
@@ -26,9 +26,9 @@ export const metadata: Metadata = {
   description: "전날의 중요한 뉴스를 읽기 쉽게 정리해 평일 오전 7시 30분 알림으로 전하는 무료 뉴스 브리핑.",
   manifest: `${basePath}/manifest.webmanifest`,
   icons: {
-    icon: [{ url: `${basePath}/mail-icon.svg`, type: "image/svg+xml" }],
-    shortcut: `${basePath}/mail-icon.svg`,
-    apple: [{ url: `${basePath}/apple-touch-icon.png`, sizes: "180x180", type: "image/png" }],
+    icon: [{ url: mastheadAsset("mail-icon.svg"), type: "image/svg+xml" }],
+    shortcut: mastheadAsset("mail-icon.svg"),
+    apple: [{ url: mastheadAsset("apple-touch-icon.png"), sizes: "180x180", type: "image/png" }],
   },
   applicationName: "아침결",
   appleWebApp: { capable: true, title: "아침결", statusBarStyle: "default" },

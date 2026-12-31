@@ -1,9 +1,9 @@
 .archive {
   container-type: inline-size;
-  --text: #17231d;
+  --text: var(--dawn-ink);
   --subtle: #50645a;
   --green: #0b3d2e;
-  --line: #d9e3dd;
+  --line: var(--dawn-rule);
   max-width: 1016px;
   min-height: calc(100svh - 136px);
   margin: 36px auto 0;
@@ -37,9 +37,10 @@
 }
 .heading h1 {
   margin: 0;
-  font-size: clamp(28px, 3vw, 36px);
+  font-size: clamp(1.875rem, 3vw, 2.5rem);
+  color: var(--green);
   line-height: 1.4;
-  letter-spacing: -.03em;
+  letter-spacing: var(--dawn-heading-spacing);
   font-weight: 700;
 }
 .tools {
@@ -55,15 +56,17 @@
   min-height: 46px;
   gap: 8px;
   padding-inline: 12px;
-  border: 1px solid #799286;
-  border-radius: 8px;
+  border: 1px solid #8eaea0;
+  border-radius: 10px;
   background: #fff;
   color: var(--text);
   font-size: 16px;
   font-weight: 600;
 }
 .search { flex: 1 1 255px; min-width: 0; }
-.search svg { flex: none; color: var(--subtle); }
+.search svg { flex: none; color: var(--dawn-green); }
+.tools .search { background: #eff7f3; }
+.tools .search:focus-within { background: #fff; }
 .tools input {
   border: 0;
   padding: 0;
@@ -87,7 +90,7 @@
 .tools select { max-width: 100%; }
 .tools .saved { gap: 4px; justify-content: center; }
 .tools .saved[aria-pressed=true] {
-  background: var(--green);
+  background: var(--dawn-action);
   border-color: var(--green);
   color: #fff;
 }
@@ -115,13 +118,13 @@
   line-height: 1.5;
   color: var(--subtle);
 }
-.meta time { color: var(--green); font-weight: 700; }
+.meta time { color: var(--green); font-size: .9375rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .meta .duration { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
-.meta .bookmark { width: 44px; justify-content: center; margin-left: auto; }
-.meta .bookmark[aria-pressed=true] { color: #087356; }
+.meta .bookmark { width: 44px; justify-content: center; margin-left: auto; border-radius: 12px; }
+.meta .bookmark[aria-pressed=true] { color: #08634c; background: #fff1c8; }
 .row h2 {
   margin: 2px 0 8px;
-  font-size: clamp(20px,2.1vw,23px);
+  font-size: clamp(1.25rem,2.1vw,1.4375rem);
   line-height: 1.42;
   font-weight: 700;
   letter-spacing: -.02em;

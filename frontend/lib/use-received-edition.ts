@@ -183,9 +183,9 @@ export function useReceivedEdition(preview = false, home?: HomeSchedule) {
         clearTimeout(timeout);
       }
       if (current) setSettled(previous => {
-        // Temporary failure while refreshing a tab must not erase the
-        // issue already on screen, even when storage access is blocked.
-        const visible = previous?.date === requested && requestSlot && previous.result.data;
+        // Dated readers lack a clock slot, and the worker's copy can be
+        // the only one available when the reader retries without storage.
+        const visible = !preview && previous?.date === requested && previous.result.data;
         if (result.state === "error" && visible && visible.productionReady && visible.stories.length) {
           return { date: requested, version, slot: requestSlot,
             result: { state: "cached", data: visible, receivedAt: previous.result.receivedAt } };

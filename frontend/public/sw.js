@@ -2,10 +2,11 @@
 const CACHE = "achim-gyeol-dev";
 const READER_ASSETS = [];
 const RECEIVED_EDITION = "./briefing/delivery/";
+const mastheadAsset = file => `./${file}?v=2`;
 const SHELL = [
   "./", "./briefing/", RECEIVED_EDITION, "./archive/", "./preferences/", "./trust/",
-  "./manifest.webmanifest", "./mail-icon.svg", "./received-horizon.svg",
-  "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png",
+  "./manifest.webmanifest",
+  ...["mail-icon.svg", "received-horizon.svg", "icon-192.png", "icon-512.png", "apple-touch-icon.png"].map(mastheadAsset),
 ];
 // Let the browser activate updates after the previous clients close. Older
 // readers reload on controllerchange, which would discard a pending report.
@@ -19,6 +20,16 @@ const TODAY = ARCHIVE + "/today";
 function validDate(value) {
   return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value))
     && new Date(value).toISOString().slice(0, 10) === value;
+}
+
+// Match fetchArchive's first-page contract before replacing its offline copy.
+function validArchive(data) {
+  const strings = items => Array.isArray(items) && items.every(item => typeof item === "string");
+  return Array.isArray(data) && data.length <= 30 && data.every((entry, index) =>
+    validDate(entry?.briefingDate) && (index === 0 || entry.briefingDate < data[index - 1].briefingDate)
+    && typeof entry.dateLabel === "string" && typeof entry.lead === "string"
+    && strings(entry.categories) && strings(entry.headlines)
+    && [entry.readMinutes, entry.verifiedCount, entry.storyCount].every(n => Number.isSafeInteger(n) && n >= 0));
 }
 
 // Only anonymous, published articles belong in Cache Storage. The reader
@@ -68,9 +79,7 @@ async function savePublicResponse(path, copy, revision) {
   return updatePublicCache(async () => {
     if (revision !== publicRevision) return;
     if (path === ARCHIVE) {
-      if (Array.isArray(data) && data.every(entry => validDate(entry?.briefingDate) && Array.isArray(entry.headlines))) {
-        await cache.put(path, saved);
-      }
+      if (validArchive(data)) await cache.put(path, saved);
       return;
     }
     if (!publicIssue(data)) return;
@@ -167,7 +176,7 @@ self.addEventListener("fetch", (event) => {
 self.addEventListener("push", (event) => {
   const data = event.data?.json() ?? { title: "아침결", body: "발행한 뉴스와 근거를 확인하세요." };
   event.waitUntil(self.registration.showNotification(data.title, {
-    body: data.body, icon: "./icon-192.png", badge: "./mail-icon.svg",
+    body: data.body, icon: mastheadAsset("icon-192.png"), badge: mastheadAsset("mail-icon.svg"),
     tag: data.tag || "achim-gyeol-daily", renotify: true,
     data: { url: data.url || new URL(RECEIVED_EDITION, self.registration.scope).href },
   }));

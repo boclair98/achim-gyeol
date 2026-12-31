@@ -75,7 +75,7 @@ test("워커 교체와 다음 판 발행이 겹쳐도 닫아 둔 신고 초안�
   await expect(detail).toHaveValue("작성 중인 내용");
   await expect(selected).toBeChecked();
   expect(requests).toBe(1);
-  await expect.poll(() => page.evaluate(() => document.documentElement.dataset.worker)).toBe("/sw.js?v=18");
+  await expect.poll(() => page.evaluate(() => document.documentElement.dataset.worker)).toBe("/sw.js?v=19");
   expect(await page.evaluate(() => document.documentElement.dataset.updateCache)).toBe("none");
 });
 
@@ -106,6 +106,44 @@ test("오프라인 기사에는 마지막 저장 시각과 정정 한계를 알�
   } finally { release(); }
   await expect(notice).toHaveCount(0);
   await expect(page.locator("#news-4559")).toBeVisible();
+  expect(requests).toBe(3);
+});
+
+test("오프라인 기사를 새로 확인할 때 503이면 읽던 기사를 유지하고 410이면 닫는다", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-30T03:55:00Z"));
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", { get() { throw new DOMException("Blocked", "SecurityError"); } });
+  });
+  let requests = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/briefings/" + earlier.briefingDate, async route => {
+    requests++;
+    if (requests === 1) return route.fulfill({
+      json: { ...earlier, personalized: false },
+      headers: { "X-Achim-Offline": "1", "X-Achim-Saved-At": String(Date.parse("2026-12-29T23:05:00Z")) },
+    });
+    if (requests === 2) {
+      await gate;
+      return route.fulfill({ status: 503 });
+    }
+    return route.fulfill({ status: 410 });
+  });
+  await page.goto("/briefing/delivery/?date=2026-12-25&story=4559#news-4559");
+  const article = page.getByRole("article", { name: earlier.stories[0].title });
+  const notice = page.getByRole("status").filter({ hasText: "저장된 뉴스레터" });
+  const refresh = notice.getByRole("button");
+  await expect(article).toBeVisible();
+  await refresh.click();
+  try {
+    await expect(refresh).toBeDisabled();
+  } finally { release(); }
+  await expect(refresh).toBeEnabled();
+  await expect(article).toBeVisible();
+  await expect(notice).toContainText("12월 30일 08:05 저장");
+  await refresh.click();
+  await expect(page.getByRole("heading", { name: "지금은 공개된 발행본이 없어요" })).toBeVisible();
+  await expect(article).toHaveCount(0);
   expect(requests).toBe(3);
 });
 

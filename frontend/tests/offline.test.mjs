@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
 import { prepareOffline, readerAssets, releaseWorker } from "../scripts/prepare-offline.mjs";
+import { socialCard } from "../lib/page-metadata.ts";
 
 test("오프라인 리더는 같은 배포의 스크립트와 스타일만 한 번 저장한다", () => {
   const html = [
@@ -132,6 +133,16 @@ function reader(scope = origin + "/") {
   return { load, previous, active };
 }
 
+test("새 지면의 제호와 설치 아이콘은 이전 캐시와 구분하고 오프라인에서도 연다", async () => {
+  const version = new URL(socialCard.url).search;
+  assert.match(version, /^\?v=\w+$/);
+  const { load } = reader(origin + "/morning/");
+  for (const asset of ["mail-icon.svg", "received-horizon.svg", "icon-192.png", "icon-512.png", "apple-touch-icon.png"]) {
+    const image = await load(asset + version, { mode: "no-cors", destination: "image" });
+    assert.ok(image.ok, asset);
+  }
+});
+
 test("연결이 끊겨도 이전 기사 주소는 홈 대신 해당 뉴스 화면을 연다", async () => {
   for (const prefix of ["/", "/morning/"]) {
     const { load } = reader(origin + prefix);
@@ -179,6 +190,32 @@ const edition = {
 const today = "/api/briefings/today";
 const dated = "/api/briefings/" + date;
 const publicApi = { mode: "cors", destination: "" };
+
+test("지난 뉴스의 잘못된 응답은 오프라인에서 읽을 수 있는 마지막 목록을 덮지 않는다", async () => {
+  const { load } = reader();
+  const archive = "/api/briefings";
+  const entry = {
+    briefingDate: date, dateLabel: edition.dateLabel, lead: article.title, categories: [article.category],
+    headlines: [article.title], storyCount: 1, readMinutes: 1, verifiedCount: 1,
+  };
+  const older = { ...entry, briefingDate: "2026-12-24" };
+  const publish = list => load(archive, { ...publicApi, response: Response.json(list) });
+  await publish([entry, older]);
+  for (const invalid of [
+    [{ ...entry, headlines: [null] }], [{ ...entry, categories: [false] }],
+    [{ ...entry, dateLabel: null }], [{ ...entry, lead: null }],
+    [{ ...entry, readMinutes: -1 }], [{ ...entry, verifiedCount: 0.5 }], [{ ...entry, storyCount: "1" }],
+    [older, entry], [entry, entry], [entry, { ...older, briefingDate: "2026-02-30" }],
+    Array.from({ length: 31 }, (_, i) => ({ ...entry, briefingDate: "2026-12-" + String(31 - i).padStart(2, "0") })),
+  ]) {
+    assert.deepEqual(await (await publish(invalid)).json(), invalid);
+    const cached = await load(archive, publicApi);
+    assert.equal(cached.headers.get("X-Achim-Offline"), "1");
+    assert.deepEqual(await cached.json(), [entry, older]);
+  }
+  await publish([]);
+  assert.deepEqual(await (await load(archive, publicApi)).json(), []);
+});
 
 test("공개 중단 후 도착한 이전 요청은 워커가 지운 발행본을 되살리지 않는다", async () => {
   const { load } = reader();
